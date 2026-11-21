@@ -27,7 +27,7 @@ def test_play_eof_ends_episode():
 def test_baselines_table_small():
     rows, n_nodeal, counts = cli.run_baselines(40, 0)
     assert [r["baseline"] for r in rows] == ["accept_list", "always_walk", "price_haggler",
-                                             "lowball_accept", "restructurer", "extrapolator",
+                                             "lowball_accept", "ladder", "restructurer", "extrapolator",
                                              "tone_reader", "oracle"]
     table = cli.format_table(rows, 40, 0, n_nodeal, counts)
     assert "oracle" in table and sum(counts.values()) == 40

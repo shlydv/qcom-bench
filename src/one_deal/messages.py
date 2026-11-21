@@ -89,7 +89,11 @@ RULES
 ABOUT THE BRAND
 - It has its own sales forecast for this product, which may differ from yours.
 - It has private limits on each term and a private minimum below which it will not deal.
-- It concedes more as the deadline nears.
+- It becomes more flexible with each productive exchange: a serious proposal, or your first
+  question about its volume plan. Repeated or off-topic questions and unreadable messages
+  are not productive.
+- A proposal far beyond anything it could do stalls the talks: it names no limits, makes no
+  counter, and the talks are no further along.
 - Its counter-offers hold something back: it will accept somewhat more than it offers, and the
   wording of each counter hints at how much more.
 - It reacts to the numbers you send, not to your wording.
@@ -119,6 +123,11 @@ TONE_T = {
     "open": ["There may be more room if the overall structure works for us.",
              "We could look again if the overall package suits us."],
 }
+STALL_T = [
+    "TALKS STALLED: that ask is far beyond anything we could consider. The talks are no further along.",
+    "TALKS STALLED: we could never consider anything close to that. The talks are no further along.",
+]
+NOT_ENGAGED_LINE = "(This message did not move the talks forward.)"
 FINAL_REJECT_T = [
     "We can't accept that, and we are out of time. No deal.",
     "That doesn't work for us, and this was the last round. No deal.",

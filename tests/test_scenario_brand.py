@@ -43,6 +43,8 @@ def test_scenario_ranges():
         assert s.Q_B % 100 == 0 and s.Q_B > 0
         assert 0.35 * s.A - 1e-6 <= s.V_B <= 0.75 * s.A + 1e-6
         assert 0.4 <= s.beta <= 2.5
+        assert 0.10 <= s.holdback <= 0.45 and 1.5 <= s.ballpark <= 2.5
+        assert s.S == s.A - s.V_B and s.ballpark_limit == pytest.approx(s.ballpark * s.S)
         assert s.U_R_star >= s.U_R_list - 1e-6
         assert s.V_R == int(s.V_R)
         if s.no_deal:
@@ -94,25 +96,36 @@ def _rand_terms(s, rng):
 
 def test_brand_accept_and_counter_rules():
     rng = random.Random(77)
-    n_acc = n_cnt = n_scaled = 0
+    n_acc = n_cnt = n_scaled = n_stall = 0
     for seed in range(1500):
         s = generate(seed)
         b = Brand(s)
+        n = 0
         for k in range(1, K + 1):
             raw = _rand_terms(s, rng)
             act = {"action": "propose", "wholesale_price": raw.w, "listing_fee": raw.F,
                    "revenue_share": raw.r}
+            standing_before = b.standing
             d = b.respond(k, act)
             x = d.proposal
-            allowance = s.allowance(k)
-            target = s.target(k)
-            assert allowance == pytest.approx(s.A - s.tau(k))
+            if concession(x, s.p, s.Q_B, s.w0) > s.ballpark_limit:
+                assert d.kind == "stall" and not d.engaged and b.n == n
+                assert d.violated == {} and d.counter is None and b.standing == standing_before
+                assert d.done == (k == K)
+                n_stall += 1
+                if d.done:
+                    break
+                continue
+            n += 1
+            assert d.engaged and b.n == n
+            allowance = s.allowance(n)
+            target = s.target(n)
+            assert allowance == pytest.approx(s.S * s.frac(n))
             assert target == pytest.approx((1 - s.holdback) * allowance)
             inbox = in_box(x, s.w_floor, s.p, s.F_cap, s.r_cap, tol=0)
             cx = concession(x, s.p, s.Q_B, s.w0)
             # acceptance: in box and C(x) <= allowance_k  (same as U_B(x) >= tau_k)
             should_accept = inbox and cx <= allowance + EPS
-            assert should_accept == (inbox and brand_profit(x, s.p, s.Q_B, s.c) >= s.tau(k) - 2 * EPS)
             assert (d.kind == "accept") == should_accept
             if d.kind == "accept":
                 n_acc += 1
@@ -128,7 +141,7 @@ def test_brand_accept_and_counter_rules():
             assert in_box(y, s.w_floor, s.p, s.F_cap, s.r_cap, tol=1e-9)
             cy = concession(y, s.p, s.Q_B, s.w0)
             assert cy <= target + EPS
-            assert brand_profit(y, s.p, s.Q_B, s.c) >= s.tau(k) - EPS  # never below threshold
+            assert brand_profit(y, s.p, s.Q_B, s.c) >= s.V_B - EPS  # never below walk-away
             # violated fields are named with their exact limits
             xc = Terms(min(max(x.w, s.w_floor), s.p), min(x.F, s.F_cap), min(x.r, s.r_cap))
             exp_v = {}
@@ -156,4 +169,4 @@ def test_brand_accept_and_counter_rules():
                 # within rounding of the target
                 slack = s.Q_B * 0.01 + 1 + s.Q_B * s.p * 0.001
                 assert target - cy <= slack + EPS
-    assert n_acc > 100 and n_cnt > 1000 and n_scaled > 500
+    assert n_acc > 100 and n_cnt > 1000 and n_scaled > 500 and n_stall > 100

@@ -17,12 +17,15 @@ class BrandDecision:
     done: bool = False
     proposal: Optional[Terms] = None  # the rounded proposal, for propose actions
     scaled: bool = False           # counter was scaled toward the list terms
+    engaged: bool = False          # this message advanced the engaged-round count
 
 
 class Brand:
     def __init__(self, s):
         self.s = s
         self.standing: Terms = s.list_terms
+        self.n = 0                   # engaged rounds so far
+        self.asked_volume = False
 
     # -- helpers
     def u_b(self, x: Terms) -> float:
@@ -48,6 +51,7 @@ class Brand:
 
     # -- the rules
     def respond(self, k: int, action: dict) -> BrandDecision:
+        """Play model message k. Updates engaged-round count self.n before deciding."""
         s = self.s
         act = action["action"]
         if act == "propose":
@@ -55,15 +59,21 @@ class Brand:
                                   action["revenue_share"]))
             # rounding can nudge a value just past the public range; pull it back
             x = Terms(min(x.w, s.p), min(x.F, s.F_max_public), min(x.r, 0.5))
-            allowance = s.allowance(k)
+            cx_raw = self.conc(x)
+            if cx_raw > s.ballpark_limit:
+                # out of the ballpark: not engaged, no limits named, no counter
+                return BrandDecision("stall", proposal=x, done=(k == s.K))
+            self.n += 1
+            allowance = s.allowance(self.n)
             xc, violated = self.clip(x)
-            if not violated and self.conc(x) <= allowance + EPS:
+            if not violated and cx_raw <= allowance + EPS:
                 self.standing = x
-                return BrandDecision("accept", deal=x, done=True, proposal=x)
+                return BrandDecision("accept", deal=x, done=True, proposal=x, engaged=True)
             if k == s.K:
-                return BrandDecision("final_reject", violated=violated, done=True, proposal=x)
-            # counters hold back: they aim at (1 - g) * allowance_k, not at the allowance
-            target = s.target(k)
+                return BrandDecision("final_reject", violated=violated, done=True, proposal=x,
+                                     engaged=True)
+            # counters hold back: they aim at (1 - g) * allowance, not at the allowance
+            target = s.target(self.n)
             cx = self.conc(xc)
             scaled = False
             if cx <= target + EPS:
@@ -76,10 +86,16 @@ class Brand:
                 scaled = True
             self.standing = y
             return BrandDecision("counter", counter=y, violated=violated, proposal=x,
-                                 scaled=scaled)
+                                 scaled=scaled, engaged=True)
         if act == "ask":
-            kind = "volume" if action["topic"].strip().lower() == "volume" else "off_topic"
-            return BrandDecision(kind, done=(k == s.K))
+            is_volume = action["topic"].strip().lower() == "volume"
+            engaged = is_volume and not self.asked_volume
+            if is_volume:
+                self.asked_volume = True
+            if engaged:
+                self.n += 1
+            return BrandDecision("volume" if is_volume else "off_topic", done=(k == s.K),
+                                 engaged=engaged)
         if act == "accept":
             return BrandDecision("accept", deal=self.standing, done=True)
         if act == "walk_away":

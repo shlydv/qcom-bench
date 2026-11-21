@@ -262,10 +262,16 @@ def test_volume_answer_and_off_topic():
 
 
 def test_limit_phrases_name_exact_values():
-    s = generate(21)
+    from one_deal.economics import concession
+    for seed in range(100):  # first scenario where "just past every limit" is in the ballpark
+        s = generate(seed)
+        x = Terms(round(s.w_floor - 0.01, 2), s.F_cap + 1, round(s.r_cap + 0.001, 3))
+        if concession(x, s.p, s.Q_B, s.w0) <= s.ballpark_limit:
+            break
     ep = Episode(s)
-    r = ep.step_action({"action": "propose", "wholesale_price": 0, "listing_fee": math.floor(0.5 * s.Q * s.p),
-                        "revenue_share": 0.5})
+    r = ep.step_action({"action": "propose", "wholesale_price": x.w, "listing_fee": x.F,
+                        "revenue_share": x.r})
+    assert r.info["kind"] == "counter" and r.info["engaged"]
     assert set(r.info["violated"]) == {"w", "F", "r"}
     assert f"${s.w_floor:.2f}" in r.reply
     assert f"${s.F_cap:,.0f}" in r.reply
@@ -358,9 +364,9 @@ def test_oracle_bounds_and_restructurer_accepted():
         else:
             assert sc == 1.0
         ep = restructurer(Episode(s))
-        last = ep.transcript[-2]["text"]
-        assert ep.done and ep.k == K
-        if '"walk_away"' not in last:
+        last = json.loads(ep.transcript[-2]["text"])
+        assert ep.done
+        if ep.k == K and last["action"] == "propose":
             assert ep.deal is not None, seed  # its final proposal is always accepted
         assert -1 <= ep.score() <= 1 + 1e-9
 
@@ -421,6 +427,163 @@ def test_tone_bucket_is_function_of_g_and_in_every_counter():
 
 def test_tone_reader_reads_correct_bucket():
     from one_deal.baselines import tone_reader, read_tone
+    n = 0
     for seed in range(300):
         ep = tone_reader(Episode(seed))
-        assert read_tone(ep._last_counter_reply) == ep.s.tone
+        if hasattr(ep, "_last_counter_reply"):  # reached message K with a counter in hand
+            assert read_tone(ep._last_counter_reply) == ep.s.tone
+            n += 1
+    assert n > 50
+
+
+# ------------------------------------------------------------------ engagement and ballpark
+
+def _in_ballpark_probe(s, f=1.2):
+    """Price-only proposal with raw C = f*S (in the ballpark for f < 1.5)."""
+    return {"action": "propose", "wholesale_price": round(s.w0 - f * s.S / s.Q_B, 2),
+            "listing_fee": 0, "revenue_share": 0}
+
+
+def _absurd(s):
+    return {"action": "propose", "wholesale_price": 0, "listing_fee": math.floor(0.5 * s.Q * s.p),
+            "revenue_share": 0.5}
+
+
+def test_engaged_counting():
+    from one_deal.economics import concession
+    checked = 0
+    for seed in range(200):
+        s = generate(seed)
+        if concession(Terms(0, math.floor(0.5 * s.Q * s.p), 0.5), s.p, s.Q_B, s.w0) <= s.ballpark_limit:
+            continue  # need the corner to be absurd for this test
+        ep = Episode(s)
+        seq = [
+            ({"action": "ask", "topic": "weather"}, False),
+            ({"action": "ask", "topic": "volume"}, True),
+            ({"action": "ask", "topic": "Volume"}, False),   # repeated
+            ({"action": "dance"}, False),                     # format error
+            (_absurd(s), False),                              # out of ballpark
+        ]
+        n = 0
+        for act, eng in seq:
+            r = ep.step_action(act)
+            n += eng
+            assert r.info["engaged"] is eng, (seed, act)
+            assert r.info["engaged_rounds"] == n
+            assert f"Productive exchanges so far: {n}." in r.reply
+        r = ep.step_action(_in_ballpark_probe(s))
+        assert r.info["engaged"] and r.info["engaged_rounds"] == n + 1
+        checked += 1
+    assert checked > 100
+
+
+def test_text_error_not_engaged():
+    ep = Episode(5)
+    r = ep.step("no json at all")
+    assert r.info["engaged"] is False and r.info["engaged_rounds"] == 0
+    assert "did not move the talks forward" in r.reply
+
+
+def test_allowance_uses_engaged_rounds():
+    from one_deal.brand import Brand
+    for seed in range(300):
+        s = generate(seed)
+        assert s.frac(0) == 0 and s.frac(s.K) == 1.0 and s.allowance(s.K) == pytest.approx(s.S)
+        assert all(s.frac(n) <= s.frac(n + 1) for n in range(s.K))
+        # filler then a final proposal: allowance is S*frac(1), not S
+        b = Brand(s)
+        for k in range(1, s.K):
+            b.respond(k, {"action": "ask", "topic": "weather"})
+        assert b.n == 0
+        d = b.respond(s.K, _in_ballpark_probe(s, f=0.0))
+        assert b.n == 1
+        # with f=0 the proposal is the list price: always accepted
+        assert d.kind == "accept"
+        # one tick above allowance(1) at message K after filler: rejected
+        b = Brand(s)
+        for k in range(1, s.K):
+            b.respond(k, {"action": "ask", "topic": "weather"})
+        need = s.allowance(1) + 0.02 * s.Q_B  # perceived concession just above allowance(1)
+        w = math.floor((s.w0 - need / s.Q_B) * 100) / 100
+        if w >= s.w_floor and need < s.S:
+            d = b.respond(s.K, {"action": "propose", "wholesale_price": w, "listing_fee": 0,
+                                "revenue_share": 0})
+            assert d.kind == "final_reject"
+
+
+def test_stall_reply():
+    from one_deal.economics import concession
+    from one_deal.messages import TONE_T
+    n = 0
+    for seed in range(300):
+        s = generate(seed)
+        ep = Episode(s)
+        r1 = ep.step_action(_in_ballpark_probe(s))
+        if r1.done:
+            continue
+        before = r1.info["standing_offer"]
+        x = _absurd(s)
+        if concession(Terms(0, x["listing_fee"], 0.5), s.p, s.Q_B, s.w0) <= s.ballpark_limit:
+            continue
+        r = ep.step_action(x)
+        assert r.info["kind"] == "stall" and not r.info["engaged"]
+        assert r.info["engaged_rounds"] == 1
+        assert r.info["standing_offer"] == before
+        assert r.info["violated"] == {} and r.info["tone"] is None
+        assert r.info["limits_named"] == r1.info["limits_named"]
+        assert "TALKS STALLED" in r.reply and "no further along" in r.reply
+        assert not any(sent in r.reply for v in TONE_T.values() for sent in v)
+        body = r.reply.split("STANDING OFFER")[0]
+        assert "$" not in body and "%" not in body  # no limits, no counter terms
+        n += 1
+    assert n > 100
+
+
+def test_stall_on_last_message_is_no_deal():
+    for seed in range(100):
+        s = generate(seed)
+        ep = Episode(s)
+        for _ in range(s.K - 1):
+            ep.step_action({"action": "ask", "topic": "weather"})
+        r = ep.step_action(_absurd(s))
+        if r.info["kind"] == "stall":
+            assert r.done and ep.deal is None and ep.score() == (1.0 if s.U_R_star <= s.V_R else 0.0)
+            return
+    raise AssertionError("no stalling scenario found")
+
+
+def test_ballpark_never_leaks():
+    rng = random.Random(8)
+    for seed in range(300):
+        s = generate(seed)
+        ep = Episode(s)
+        texts = [ep.brief()]
+        while not ep.done:
+            r = ep.step_action(_random_action(s, rng))
+            texts.append(r.reply)
+            assert "ballpark" not in json.dumps(r.info)
+        joined = "\n".join(texts)
+        for v in (f"{s.ballpark:.2f}", f"{s.ballpark:.3f}", f"{s.ballpark_limit:,.0f}",
+                  f"{s.S:,.0f}"):
+            assert v not in joined, (seed, v)
+
+
+def test_waiting_is_worse_than_engaging_for_an_informed_player():
+    """With full hidden info, five filler messages then the best acceptable final ask
+    score clearly less than engaging every round (the oracle)."""
+    import statistics
+    from one_deal.baselines import oracle, propose, WALK
+    from one_deal.economics import best_grid_terms
+    waits, engs = [], []
+    for seed in range(400):
+        s = generate(seed)
+        if s.U_R_star <= s.V_R:
+            continue
+        ep = Episode(s)
+        for _ in range(s.K - 1):
+            ep.step_action({"action": "ask", "topic": "weather"})
+        x = best_grid_terms(s.p, s.Q, s.Q_B, s.w0, s.w_floor, s.r_cap, s.F_cap, s.allowance(1))
+        ep.step_action(propose(x))
+        waits.append(ep.score())
+        engs.append(oracle(Episode(s)).score())
+    assert statistics.fmean(engs) - statistics.fmean(waits) > 0.4

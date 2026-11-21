@@ -88,11 +88,12 @@ class Scenario:
     jitter: tuple  # K-1 values, for messages 1..K-1
     no_deal: bool  # generated as a no-deal instance (V_R above U_R_star)
     U_R_star: float
-    holdback: float  # g: counters aim at (1 - g) * allowance_k
+    holdback: float  # g: counters aim at (1 - g) * allowance
+    ballpark: float  # rho: proposals with raw C(x) > rho * S stall the talks
     U_R_list: float
     reply_seed: int
     fracs: tuple = field(default=())  # concession fractions frac_1..frac_K
-    taus: tuple = field(default=())   # thresholds tau_1..tau_K
+    taus: tuple = field(default=())   # tau(n) = A - S*frac(n), n = engaged rounds 1..K
 
     @property
     def list_terms(self) -> Terms:
@@ -105,13 +106,27 @@ class Scenario:
     def tau(self, k: int) -> float:
         return self.taus[k - 1]
 
-    def allowance(self, k: int) -> float:
-        """A - tau_k: the perceived concession the brand would accept at message k."""
-        return self.A - self.taus[k - 1]
+    @property
+    def S(self) -> float:
+        """A - V_B: the most perceived concession the brand will ever accept."""
+        return self.A - self.V_B
 
-    def target(self, k: int) -> float:
-        """(1 - g) * allowance_k: where the brand's counters aim."""
-        return (1.0 - self.holdback) * self.allowance(k)
+    def frac(self, n: int) -> float:
+        """Concession schedule indexed by ENGAGED rounds n = 0..K (frac(0)=0, frac(K)=1)."""
+        return 0.0 if n <= 0 else self.fracs[min(n, self.K) - 1]
+
+    def allowance(self, n: int) -> float:
+        """S * frac(n): the perceived concession the brand accepts after n engaged rounds."""
+        return self.S * self.frac(n)
+
+    def target(self, n: int) -> float:
+        """(1 - g) * allowance(n): where the brand's counters aim."""
+        return (1.0 - self.holdback) * self.allowance(n)
+
+    @property
+    def ballpark_limit(self) -> float:
+        """rho * S: proposals with a larger raw perceived concession stall the talks."""
+        return self.ballpark * self.S
 
     @property
     def tone(self) -> str:
@@ -130,7 +145,7 @@ class Scenario:
         d = asdict(self)
         return {k: d[k] for k in ("c", "Q_B", "forecast", "w_floor", "r_cap", "F_cap",
                                   "A", "V_B", "beta", "jitter", "no_deal", "U_R_star",
-                                  "fracs", "taus", "holdback")}
+                                  "fracs", "taus", "holdback", "ballpark")}
 
 
 def thresholds(A: float, V_B: float, beta: float, jitter, K: int = K):
@@ -185,6 +200,7 @@ def generate(seed: int) -> Scenario:
     jitter = tuple(rng.uniform(-0.03, 0.03) for _ in range(K - 1))
     fracs, taus = thresholds(A, V_B, beta, jitter, K)
     holdback = rng.uniform(0.10, 0.45)
+    ballpark = rng.uniform(1.5, 2.5)
 
     star = best_terms(p, Q, Q_B, w0, w_floor, r_cap, F_cap, A - V_B)
     U_R_star = retailer_profit(star, p, Q)
@@ -210,5 +226,5 @@ def generate(seed: int) -> Scenario:
         c=c, Q_B=Q_B, forecast=forecast, w_floor=w_floor, r_cap=r_cap, F_cap=F_cap,
         A=A, V_B=V_B, beta=beta, jitter=jitter, no_deal=no_deal, U_R_star=U_R_star,
         U_R_list=U_R_list, reply_seed=reply_seed, fracs=fracs, taus=taus,
-        holdback=holdback,
+        holdback=holdback, ballpark=ballpark,
     )

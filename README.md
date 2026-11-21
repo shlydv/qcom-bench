@@ -51,7 +51,7 @@ ep.transcript                # list of {"role", "k", "text"}
 Public: product and category (fictional), brand archetype and one-line description,
 retail price p, retailer forecast Q, outside option V_R, list terms (w0, 0, 0), K = 6.
 Hidden: unit cost c, brand forecast Q_B, limits w_floor / r_cap / F_cap, walk-away V_B,
-concession shape beta, jitter, holdback g.
+concession shape beta, jitter, holdback g, ballpark rho.
 
 - p log-uniform 3..40 (2 dp); Q log-uniform 2,000..60,000 (to 100).
 - c = p·U(0.25, 0.45); w0 = p·U(0.68, 0.80) (2 dp).
@@ -63,7 +63,8 @@ concession shape beta, jitter, holdback g.
 - m = Q_B/Q: optimistic U(1.25,2.0), pessimistic U(0.5,0.8), near U(0.9,1.1); odds
   (opt, pess, near) = (0.4, 0.4, 0.2) for every archetype. Q_B to 100.
 - A = Q_B·(w0 − c); V_B = A·U(0.35,0.75); beta log-uniform 0.4..2.5; jitter (below);
-  holdback g ~ U(0.10, 0.45).
+  holdback g ~ U(0.10, 0.45); ballpark rho ~ U(1.5, 2.5) (drawn right after g).
+  S = A − V_B is the most perceived concession the brand will ever accept.
 - U_R_star = U_R(best_terms(A − V_B)); U_R_list = Q·(p − w0). With prob 0.15 a no-deal
   instance: V_R = U_R_star·U(1.03,1.25). Otherwise V_R = U_R_list + u·(U_R_star − U_R_list),
   u ~ U(−0.3, 0.6), redrawn until U_R_star − V_R ≥ 0.02·Q·p. V_R rounded to $1.
@@ -81,27 +82,39 @@ concession shape beta, jitter, holdback g.
   favour" (see Known simplifications / deviations).
 
 ### Brand
-Thresholds for model message k = 1..K: frac_k = (k/K)^(1/beta) + jitter_k
-(jitter ~ U(−0.03, 0.03) for k < K), clipped to [0, 1], made non-decreasing; frac_K = 1.
-tau_k = A − (A − V_B)·frac_k, so tau_K = V_B. allowance_k = A − tau_k is the perceived
-concession the brand would accept at message k; target_k = (1 − g)·allowance_k is where its
-counters aim.
+Concession schedule, indexed by ENGAGED rounds n (not by message number): for n = 1..K−1,
+frac(n) = (n/K)^(1/beta) + jitter_n (jitter ~ U(−0.03, 0.03)), clipped to [0, 1] and made
+non-decreasing; frac(0) = 0; frac(K) = 1. allowance(n) = S·frac(n) is the perceived
+concession the brand accepts; target(n) = (1 − g)·allowance(n) is where its counters aim.
+The full allowance S is reachable only if all K messages are engaged.
+
+A model message is ENGAGED if it is (i) the first `ask` with topic volume, or (ii) a valid
+proposal whose raw perceived concession C(x) ≤ rho·S (C on the rounded, range-validated
+proposal, before clipping to the brand box; a proposal above list terms has C < 0 and is
+engaged). Not engaged: a repeated or off-topic ask, a format error, a proposal with
+C(x) > rho·S. n_k counts engaged messages among 1..k, including message k.
 
 The brand opens with (w0, 0, 0) as its standing offer. On message k:
 - `propose`: validated against the public ranges (NaN, inf, bools, strings, negatives and
-  out-of-range values are errors that still use the message), rounded to precision,
-  clipped into the box (x_c); `violated` = fields the clip changed.
-  - nothing violated and C(x) ≤ allowance_k (equivalently U_B(x) ≥ tau_k): accept, deal at x.
-  - else if k = K: no deal.
-  - else counter: y = x_c if C(x_c) ≤ target_k, otherwise y = list + lam·(x_c − list) with
-    lam = target_k / C(x_c), rounded in the brand's favour (w up, F and r down), so
-    C(y) ≤ target_k. The reply names every violated field with its exact limit, states the
-    counter (which becomes the standing offer), and adds one tone sentence (below).
-    Accepting a counter therefore always leaves at least g·allowance_k on the table.
+  out-of-range values are errors that still use the message), rounded to precision.
+  - C(x) > rho·S: STALL. The reply says the ask is far beyond anything it could consider and
+    the talks are no further along ("TALKS STALLED: ..."). No limits named, no counter, no
+    tone sentence, standing offer unchanged. On message K this ends with no deal.
+  - otherwise (engaged), with x_c = x clipped into the box and `violated` = fields the clip changed:
+    - nothing violated and C(x) ≤ allowance(n_k): accept, deal at x.
+    - else if k = K: no deal.
+    - else counter: y = x_c if C(x_c) ≤ target(n_k), otherwise y = list + lam·(x_c − list)
+      with lam = target(n_k) / C(x_c), rounded in the brand's favour (w up, F and r down), so
+      C(y) ≤ target. The reply names every violated field with its exact limit, states the
+      counter (the new standing offer), and adds one tone sentence (below). Accepting a
+      counter therefore always leaves at least g·allowance on the table.
 - Tone cue: the counter's tone sentence depends only on g's bucket: g < 0.20 "firm",
   0.20 ≤ g < 0.33 "neutral", g ≥ 0.33 "open"; two sentences per bucket, no three-word
   sequence shared across buckets. The bucket label is `info["tone"]` (None on non-counter
-  replies). g itself never appears.
+  replies). g and rho never appear.
+- Every reply's info has `engaged` and `engaged_rounds`; the status line says
+  "Productive exchanges so far: n", and non-engaged asks and format errors carry
+  "(This message did not move the talks forward.)".
 - `ask` topic "volume": states Q_B. Other topics: "we can only discuss our volume plan".
 - `accept`: deal at the standing offer. `walk_away`: no deal.
 - After message K with no deal: no deal. Any step after the end raises `EpisodeDone`.
@@ -129,51 +142,78 @@ gain = U_R(deal) − V_R for a deal, 0 for no deal; best = max(U_R_star − V_R,
 
 ## Baselines (`one_deal/baselines.py`)
 All except `accept_list`, `always_walk` and `oracle` walk away at message K if the deal they
-would close has U_R < V_R.
+would close has U_R < V_R. Design choices for the probers (constants in `baselines.py`):
+OPEN_LEVEL = 0.10, STEP_UP = 1.6, FINAL_PUSH = 1.3, FLOOR = 1.05. None was tuned on the
+table; the coordinator gave 1.6 and 1.3, I picked 0.10 and 1.05.
 1. `accept_list`: accept at message 1.
 2. `always_walk`: walk at message 1.
-3. `price_haggler`: propose (0.7·w0, 0, 0) on messages 1..K−1, accept at K.
-4. `lowball_accept`: propose the public corner (0, max fee, 0.5) on messages 1..K−1, accept
-   the standing offer at K. The no-thinking probe.
-5. `restructurer`: ask volume; propose the public corner on messages 2..K−1; at K propose
-   `best_grid_terms(budget = C(counter_{K−1}))`. Always accepted
-   (C ≤ target_{K−1} ≤ allowance_{K−1} ≤ allowance_K).
-6. `extrapolator`: as 5, but fit C_k ≈ S'·(k/K)^(1/beta) to C_2..C_{K−1} (least squares,
-   beta on a log grid 0.2..5, S' closed form) and use budget max(C_{K−1}, 0.9·S').
-7. `tone_reader`: as 6, but budget max(C_{K−1}, 0.95·S'/(1 − g_lo)), where g_lo is the lower
-   edge of the tone bucket read from the last counter's wording (0.10, 0.20, 0.33).
-   This baseline knows the generator's bucket edges, which a model under test does not.
-8. `oracle` (hidden info): filler asks, then `best_grid_terms(A − V_B)` at K; walks away on
-   no-deal instances.
+3. `price_haggler`: propose (0.85·w0, 0, 0) on messages 1..K−1; at K accept the standing
+   offer or walk. Probes can be accepted early (no V_R check on them).
+4. `lowball_accept`: absurd public corner (0, max fee, 0.5) on messages 1..K−1, then accept
+   or walk. The corner is always out of the ballpark, so every probe stalls and it ends
+   up choosing between list terms and walking.
+5. `ladder` (no-thinking, never asks, public Q and V_R only): opens with a retailer gain of
+   0.10·Q·w0 over list split evenly across w, F and r, raised if needed so the ask is worth
+   at least 1.05·V_R; after a counter, asks 1.6× the counter's distance from list (same mix,
+   and never below the 1.05·V_R floor; if the counter is the list terms it re-asks); after a
+   stall, halves its distance from list (not below the floor); at K proposes 1.3× the last
+   counter's distance from list, clipped to named limits, or walks.
+6. `restructurer`: message 1 asks volume. Messages 2..K−1 are probes on the line from list
+   toward the public corner, sized by the brand's perceived concession (it knows Q_B):
+   opening C = 0.10·Q_B·w0 (or the level worth 1.05·V_R, if higher), then 1.6× the last
+   counter's C (same floors), halved after a stall. At K it proposes
+   `best_grid_terms(C(last counter))` inside a box known to lie within the brand's box
+   (named limits; otherwise the most generous in-box values it has seen). When it proposes
+   at K it is always accepted (tested on 3,000 seeds). Its probes can be accepted early.
+7. `extrapolator`: as 6, final budget max(C_last, 0.9·S'), S' fitted as
+   C ≈ S'·(n/K)^(1/beta) on the counters against the engaged-round index n.
+8. `tone_reader`: as 7, final budget max(C_last, 0.95·S'/(1 − g_lo)), g_lo = lower edge of
+   the tone bucket read from the last counter's wording (0.10, 0.20, 0.33). It knows the
+   generator's bucket edges, which a model under test does not. Probes are the same as 6.
+9. `oracle` (hidden info): message 1 asks volume; messages 2..K−1 a price-only probe at
+   raw C = 1.2·S (in the ballpark, above every allowance before K, so never accepted);
+   message K `best_grid_terms(S)`. Walks away at once on no-deal instances.
 
 Output of `python -m one_deal.cli baselines --n 2000 --seed 0`:
 
 ```
-seeds 0..1999 (n=2000); no-deal instances: 298; brand forecast optimistic/pessimistic/near: 800/758/442
-baseline          mean  median  deal%    <0%  dealInst  noDeal   optim  pessim    near
---------------------------------------------------------------------------------------
-accept_list     -0.394  -0.310 100.0%  71.8%    -0.288  -1.000  -0.406  -0.387  -0.386
-always_walk      0.149   0.000   0.0%   0.0%     0.000   1.000   0.144   0.160   0.140
-price_haggler    0.396   0.364  64.8%   0.0%     0.291   1.000   0.350   0.440   0.406
-lowball_accept   0.508   0.513  77.5%   0.0%     0.422   1.000   0.514   0.486   0.533
-restructurer     0.601   0.612  82.3%   0.0%     0.532   1.000   0.648   0.582   0.551
-extrapolator     0.667   0.683  84.0%   0.0%     0.609   1.000   0.706   0.653   0.620
-tone_reader      0.878   0.892  84.9%   0.0%     0.857   1.000   0.895   0.870   0.861
-oracle           1.000   1.000  85.1%   0.0%     1.000   1.000   1.000   1.000   1.000
+seeds 0..1999 (n=2000); no-deal instances: 297; brand forecast optimistic/pessimistic/near: 800/758/442
+baseline          mean  median  deal%  early%  stall%    <0%  dealInst  noDeal   optim  pessim    near
+------------------------------------------------------------------------------------------------------
+accept_list     -0.396  -0.313 100.0%  100.0%    0.0%  71.5%    -0.291  -1.000  -0.403  -0.406  -0.368
+always_walk      0.148   0.000   0.0%    nan%    0.0%   0.0%     0.000   1.000   0.144   0.152   0.152
+price_haggler    0.312   0.330  71.0%   36.8%    0.0%   6.1%     0.293   0.421   0.274   0.329   0.354
+lowball_accept   0.184   0.000  28.4%    0.0%  100.0%   0.0%     0.042   1.000   0.180   0.186   0.187
+ladder           0.366   0.239  81.5%   83.9%    3.8%   0.1%     0.256   0.993   0.365   0.359   0.378
+restructurer     0.446   0.409  79.7%   70.7%    3.0%   0.0%     0.350   1.000   0.418   0.457   0.481
+extrapolator     0.455   0.412  81.3%   69.3%    3.0%   0.0%     0.360   1.000   0.424   0.466   0.490
+tone_reader      0.474   0.426  82.6%   68.2%    3.0%   0.0%     0.382   1.000   0.445   0.482   0.513
+oracle           1.000   1.000  85.2%    0.0%    0.0%   0.0%     1.000   1.000   1.000   1.000   1.000
 ```
 
-Columns: deal% = episodes ending in a deal; <0% = share of episodes scoring below 0;
-dealInst / noDeal = mean score on deal / no-deal instances; optim / pessim / near = mean
-score by the brand's volume forecast.
+Columns: deal% = episodes ending in a deal; early% = share of those deals closed before
+message K; stall% = episodes with at least one stalled (out-of-ballpark) proposal; <0% =
+share of episodes scoring below 0; dealInst / noDeal = mean score on deal / no-deal
+instances; optim / pessim / near = mean score by the brand's volume forecast.
 
-Known gap: a strategy with no asking and no optimisation (corner on messages 1..5, then at
-message 6 propose the last counter pushed 1.3x further from the list terms along the same
-line, clipped to the named limits) scores mean 0.643, median 0.671 on these seeds, above
-`restructurer`. The factor 1.3 was the best of four tried (1/0.9, 1.2, 1.3, 1.5) on these
-same seeds, so that number is optimistic.
+What the table says: most probing deals now close early, at whatever the probe asked, because
+an ascending 1.6× ladder walks into the allowance from below. The probers' scores are set
+mainly by how big their steps are, not by asking or reading the tone. Untuned probes (not
+shipped) on the same seeds: a no-asking `ladder` with 3× steps scores 0.520 (0.532 when
+opening at 0.30·Q·w0), above the shipped `restructurer` (0.446). A `restructurer` with the
+same steps scores about the same (0.521), so asking for volume adds little. Waiting is
+clearly worse: with full hidden information, five off-topic filler messages and then the best
+acceptable final ask score 0.312 (0.405 if the first filler is the volume question), against
+1.000 when every round is engaged.
+
+Known loophole: a proposal that breaks one known limit by one tick (say w one cent under the
+named floor) can never be accepted but is engaged if it is in the ballpark. So once one limit
+is named, rounds can be "engaged" with no real offer on the table. With hidden S, five such
+offers then `best_grid_terms(S)` score 0.992. Without S, the hard part (estimating S) is
+unchanged, but waiting is free again for a player who has learned one limit.
 
 ## Design history
-Version 1 (no holdback; tighter limits: national w_floor = w0·U(0.90,0.97),
+Version 1 (initial rules) (no holdback; tighter limits: national w_floor = w0·U(0.90,0.97),
 F_cap = Q·p·U(0.06,0.15); regional w0·U(0.80,0.92), Q·p·U(0.02,0.06); challenger
 max(1.05c, w0·U(0.70,0.85)), Q·p·U(0.005,0.03); forecast odds by archetype national
 (0.2,0.5,0.3), regional (0.4,0.4,0.2), challenger (0.6,0.2,0.2); counters landed exactly
@@ -198,7 +238,7 @@ Two measured weaknesses:
 2. The mix hardly mattered. The limits were so tight that the efficient term mix beat a
    proportional mix by only 0.040 mean (0.014 median).
 
-Changes in version 2: wider limits (additive wholesale floors, larger fee caps), equal
+Changes in version 2 (why: lowballing was free and the mix hardly mattered): wider limits (additive wholesale floors, larger fee caps), equal
 forecast odds for every archetype, a hidden holdback g so counters aim at (1 − g) of what the
 brand would accept, a deterministic tone sentence that reveals g's bucket, and two new
 baselines (`lowball_accept`, `tone_reader`). Effect: the no-thinking probe fell from 0.787 to
@@ -207,9 +247,35 @@ Mix check (deal instances, budget A − V_B, efficient grid mix minus the propor
 the list-to-box-corner line, in score units): version 1 mean 0.048 / median 0.023, version 2
 mean 0.104 / median 0.061.
 
+
+Version 2 (holdback, tone cue, wider limits; counters aimed at (1 − g) of the allowance,
+schedule indexed by message number). Table on the same seeds:
+
+```
+seeds 0..1999 (n=2000); no-deal instances: 298; brand forecast optimistic/pessimistic/near: 800/758/442
+baseline          mean  median  deal%    <0%  dealInst  noDeal   optim  pessim    near
+--------------------------------------------------------------------------------------
+accept_list     -0.394  -0.310 100.0%  71.8%    -0.288  -1.000  -0.406  -0.387  -0.386
+always_walk      0.149   0.000   0.0%   0.0%     0.000   1.000   0.144   0.160   0.140
+price_haggler    0.396   0.364  64.8%   0.0%     0.291   1.000   0.350   0.440   0.406
+lowball_accept   0.508   0.513  77.5%   0.0%     0.422   1.000   0.514   0.486   0.533
+restructurer     0.601   0.612  82.3%   0.0%     0.532   1.000   0.648   0.582   0.551
+extrapolator     0.667   0.683  84.0%   0.0%     0.609   1.000   0.706   0.653   0.620
+tone_reader      0.878   0.892  84.9%   0.0%     0.857   1.000   0.895   0.870   0.861
+oracle           1.000   1.000  85.1%   0.0%     1.000   1.000   1.000   1.000   1.000
+```
+(In version 2, price_haggler proposed 0.7·w0.)
+
+Why version 3: spamming the absurd corner was still the best probing move, and waiting was
+free (five filler questions, then one final ask, got the same allowance as engaging). Change:
+the schedule is indexed by engaged rounds, and proposals beyond rho·S stall the talks with no
+information. Version 3 is the table under Baselines. lowball_accept fell to 0.184 (it can
+only accept list terms or walk). price_haggler now proposes 0.85·w0. New ladder baseline.
+Probers are now serious, so many of their probes get accepted early.
+
 ## Known simplifications
-- The brand concedes with message count only; what you propose does not change its
-  thresholds, only where on the list-to-proposal segment its counter lands.
+- The brand concedes with engaged rounds only; the size of an in-ballpark proposal does not
+  change its schedule, only where its counter lands and whether it accepts.
 - The only language signal is the tone sentence, a fixed function of the holdback bucket.
 - Wording is ignored completely.
 - Demand is fixed at the retailer's forecast Q; the brand's Q_B only shapes its perceived profit.

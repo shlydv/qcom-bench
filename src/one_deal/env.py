@@ -8,7 +8,7 @@ from typing import Optional, Union
 
 from .brand import Brand
 from .economics import Terms, retailer_profit
-from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, OFF_TOPIC_T, TONE_T,
+from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, NOT_ENGAGED_LINE, OFF_TOPIC_T, STALL_T, TONE_T,
                        VOLUME_T, WALK_T, ActionError, Replier, brief, parse_message,
                        terms_line, terms_words, validate_action)
 from .scenario import Scenario, generate
@@ -48,6 +48,7 @@ class Episode:
         self.volume_known = False
         self._brief = brief(self.s)
         self.transcript = [{"role": "brand", "k": 0, "text": self._brief}]
+        self.infos: list = []  # the info dict of every step, in order
 
     def brief(self) -> str:
         return self._brief
@@ -124,8 +125,13 @@ class Episode:
             elif kind == "volume":
                 self.volume_known = True
                 body = pick(VOLUME_T).format(qb=s.Q_B)
+            elif kind == "stall":
+                body = pick(STALL_T)
             else:  # off_topic
                 body = pick(OFF_TOPIC_T)
+        engaged = dec is not None and dec.engaged
+        if kind in ("error", "off_topic", "volume") and not engaged:
+            body += " " + NOT_ENGAGED_LINE
 
         if self.deal is not None:
             self.done, self.outcome = True, "deal"
@@ -137,12 +143,14 @@ class Episode:
         if self.done:
             status = f"TALKS ENDED: {'DEAL' if self.outcome == 'deal' else 'NO DEAL'}."
         else:
-            status = f"Messages used: {k} of {s.K}."
+            status = f"Messages used: {k} of {s.K}. Productive exchanges so far: {self.brand.n}."
         reply = f"{body}\n{terms_line(self.standing)}\n{status}"
         self.transcript.append({"role": "brand", "k": k, "text": reply})
 
         info.update({
             "kind": kind,
+            "engaged": engaged,
+            "engaged_rounds": self.brand.n,
             "standing_offer": self.standing.as_dict(),
             "messages_used": k,
             "messages_left": s.K - k,
@@ -154,6 +162,7 @@ class Episode:
                              for f, v in self.named_limits.items()},
             "brand_volume": s.Q_B if self.volume_known else None,
         })
+        self.infos.append(info)
         return StepResult(reply, self.done, info)
 
     # ------------------------------------------------------------ scoring
