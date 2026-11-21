@@ -8,7 +8,7 @@ from typing import Optional, Union
 
 from .brand import Brand
 from .economics import Terms, retailer_profit
-from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, OFF_TOPIC_T,
+from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, OFF_TOPIC_T, TONE_T,
                        VOLUME_T, WALK_T, ActionError, Replier, brief, parse_message,
                        terms_line, terms_words, validate_action)
 from .scenario import Scenario, generate
@@ -91,7 +91,8 @@ class Episode:
         k = self.k
         self.transcript.append({"role": "retailer", "k": k, "text": text})
         pick = self.replier.pick
-        info = {"k": k, "action": action, "error": err, "violated": {}, "counter_scaled": False}
+        info = {"k": k, "action": action, "error": err, "violated": {}, "counter_scaled": False,
+                "tone": None}
 
         if action is None:
             body = pick(ERROR_T).format(err=err) + "\n" + FORMAT_HELP
@@ -110,7 +111,9 @@ class Episode:
                 info["violated"] = dict(dec.violated)
                 info["counter_scaled"] = dec.scaled
                 lim = self.replier.limits_sentence(dec.violated)
-                body = (lim + " " if lim else "") + pick(COUNTER_T).format(terms=terms_words(dec.counter))
+                body = ((lim + " " if lim else "") + pick(COUNTER_T).format(terms=terms_words(dec.counter))
+                        + " " + pick(TONE_T[s.tone]))
+                info["tone"] = s.tone
             elif kind == "final_reject":
                 self.named_limits.update(dec.violated)
                 info["violated"] = dict(dec.violated)

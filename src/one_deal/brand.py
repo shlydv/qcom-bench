@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .economics import (EPS, Terms, brand_profit, round_terms, round_for_brand)
+from .economics import (EPS, Terms, brand_profit, concession, round_terms, round_for_brand)
 
 
 @dataclass
@@ -29,6 +29,10 @@ class Brand:
         s = self.s
         return brand_profit(x, s.p, s.Q_B, s.c)
 
+    def conc(self, x: Terms) -> float:
+        s = self.s
+        return concession(x, s.p, s.Q_B, s.w0)
+
     def clip(self, x: Terms):
         s = self.s
         xc = Terms(min(max(x.w, s.w_floor), s.p), min(max(x.F, 0.0), s.F_cap),
@@ -51,20 +55,22 @@ class Brand:
                                   action["revenue_share"]))
             # rounding can nudge a value just past the public range; pull it back
             x = Terms(min(x.w, s.p), min(x.F, s.F_max_public), min(x.r, 0.5))
-            tau = s.tau(k)
+            allowance = s.allowance(k)
             xc, violated = self.clip(x)
-            if not violated and self.u_b(x) >= tau - EPS:
+            if not violated and self.conc(x) <= allowance + EPS:
                 self.standing = x
                 return BrandDecision("accept", deal=x, done=True, proposal=x)
             if k == s.K:
                 return BrandDecision("final_reject", violated=violated, done=True, proposal=x)
-            u = self.u_b(xc)
+            # counters hold back: they aim at (1 - g) * allowance_k, not at the allowance
+            target = s.target(k)
+            cx = self.conc(xc)
             scaled = False
-            if u >= tau - EPS:
+            if cx <= target + EPS:
                 y = xc
             else:
                 L = s.list_terms
-                lam = (s.A - tau) / (s.A - u)
+                lam = target / cx
                 y = Terms(L.w + lam * (xc.w - L.w), L.F + lam * (xc.F - L.F), L.r + lam * (xc.r - L.r))
                 y = round_for_brand(y)
                 scaled = True

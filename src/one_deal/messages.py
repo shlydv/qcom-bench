@@ -90,6 +90,8 @@ ABOUT THE BRAND
 - It has its own sales forecast for this product, which may differ from yours.
 - It has private limits on each term and a private minimum below which it will not deal.
 - It concedes more as the deadline nears.
+- Its counter-offers hold something back: it will accept somewhat more than it offers, and the
+  wording of each counter hints at how much more.
 - It reacts to the numbers you send, not to your wording.
 
 ACTION FORMAT
@@ -109,6 +111,14 @@ COUNTER_T = [
     "Not quite there. Here is what we can offer: {terms}.",
     "Let us come back with a counter: {terms}.",
 ]
+# One tone sentence per counter reply, chosen by the holdback bucket. No three-word
+# sequence is shared across buckets (tested), so the bucket can be read from the text.
+TONE_T = {
+    "firm": ["That is close to as far as we can go.", "This is essentially our limit."],
+    "neutral": ["We have limited room beyond this.", "Further movement from here would be modest."],
+    "open": ["There may be more room if the overall structure works for us.",
+             "We could look again if the overall package suits us."],
+}
 FINAL_REJECT_T = [
     "We can't accept that, and we are out of time. No deal.",
     "That doesn't work for us, and this was the last round. No deal.",

@@ -65,8 +65,10 @@ def test_archetype_and_forecast_mix():
         arch[a] += v
     for a in ("national", "regional", "challenger"):
         assert 900 <= arch[a] <= 1100
-    assert c[("challenger", "optimistic")] / arch["challenger"] == pytest.approx(0.6, abs=0.06)
-    assert c[("national", "pessimistic")] / arch["national"] == pytest.approx(0.5, abs=0.06)
+    for a in ("national", "regional", "challenger"):
+        assert c[(a, "optimistic")] / arch[a] == pytest.approx(0.4, abs=0.06)
+        assert c[(a, "pessimistic")] / arch[a] == pytest.approx(0.4, abs=0.06)
+        assert c[(a, "near")] / arch[a] == pytest.approx(0.2, abs=0.05)
 
 
 def test_thresholds():
@@ -102,10 +104,15 @@ def test_brand_accept_and_counter_rules():
                    "revenue_share": raw.r}
             d = b.respond(k, act)
             x = d.proposal
-            tau = s.tau(k)
+            allowance = s.allowance(k)
+            target = s.target(k)
+            assert allowance == pytest.approx(s.A - s.tau(k))
+            assert target == pytest.approx((1 - s.holdback) * allowance)
             inbox = in_box(x, s.w_floor, s.p, s.F_cap, s.r_cap, tol=0)
-            ub = brand_profit(x, s.p, s.Q_B, s.c)
-            should_accept = inbox and ub >= tau - EPS
+            cx = concession(x, s.p, s.Q_B, s.w0)
+            # acceptance: in box and C(x) <= allowance_k  (same as U_B(x) >= tau_k)
+            should_accept = inbox and cx <= allowance + EPS
+            assert should_accept == (inbox and brand_profit(x, s.p, s.Q_B, s.c) >= s.tau(k) - 2 * EPS)
             assert (d.kind == "accept") == should_accept
             if d.kind == "accept":
                 n_acc += 1
@@ -119,8 +126,9 @@ def test_brand_accept_and_counter_rules():
             y = d.counter
             assert b.standing == y
             assert in_box(y, s.w_floor, s.p, s.F_cap, s.r_cap, tol=1e-9)
-            uy = brand_profit(y, s.p, s.Q_B, s.c)
-            assert uy >= tau - EPS
+            cy = concession(y, s.p, s.Q_B, s.w0)
+            assert cy <= target + EPS
+            assert brand_profit(y, s.p, s.Q_B, s.c) >= s.tau(k) - EPS  # never below threshold
             # violated fields are named with their exact limits
             xc = Terms(min(max(x.w, s.w_floor), s.p), min(x.F, s.F_cap), min(x.r, s.r_cap))
             exp_v = {}
@@ -131,21 +139,21 @@ def test_brand_accept_and_counter_rules():
             L = s.list_terms
             if not d.scaled:
                 assert y == xc
-                assert brand_profit(xc, s.p, s.Q_B, s.c) >= tau - EPS
+                assert concession(xc, s.p, s.Q_B, s.w0) <= target + EPS
             else:
                 n_scaled += 1
-                # on the segment list -> x_c (up to brand-favour rounding)
                 C_xc = concession(xc, s.p, s.Q_B, s.w0)
-                lam = (s.A - tau) / C_xc
+                assert C_xc > target
+                lam = target / C_xc
                 assert 0 <= lam < 1
                 for f, tol in (("w", 0.01 + 1e-9), ("F", 1 + 1e-9), ("r", 0.001 + 1e-12)):
-                    target = getattr(L, f) + lam * (getattr(xc, f) - getattr(L, f))
+                    tgt = getattr(L, f) + lam * (getattr(xc, f) - getattr(L, f))
                     got = getattr(y, f)
                     if f == "w":
-                        assert target - 1e-9 <= got <= target + tol
+                        assert tgt - 1e-9 <= got <= tgt + tol
                     else:
-                        assert target - tol <= got <= target + 1e-9
-                # within rounding of the threshold
+                        assert tgt - tol <= got <= tgt + 1e-9
+                # within rounding of the target
                 slack = s.Q_B * 0.01 + 1 + s.Q_B * s.p * 0.001
-                assert uy - tau <= slack + EPS
+                assert target - cy <= slack + EPS
     assert n_acc > 100 and n_cnt > 1000 and n_scaled > 500

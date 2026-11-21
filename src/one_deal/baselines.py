@@ -11,6 +11,8 @@ import math
 
 from .economics import Terms, best_grid_terms, concession, retailer_profit
 from .env import Episode
+from .messages import TONE_T
+from .scenario import TONE_EDGES
 
 ASK_VOLUME = {"action": "ask", "topic": "volume"}
 ACCEPT = {"action": "accept"}
@@ -51,6 +53,16 @@ def price_haggler(ep: Episode) -> Episode:
     return _close_or_walk(ep, ACCEPT, ep.standing)
 
 
+def lowball_accept(ep: Episode) -> Episode:
+    """No-thinking probe: public corner on messages 1..K-1, accept the standing offer at K."""
+    s = ep.s
+    corner = Terms(0.0, math.floor(s.F_max_public), 0.5)
+    for _ in range(1, s.K):
+        if ep.step_action(propose(corner)).done:
+            return ep
+    return _close_or_walk(ep, ACCEPT, ep.standing)
+
+
 def _probe(ep: Episode):
     """Message 1 ask volume; messages 2..K-1 propose the public-range corner.
     Returns (Q_B, limits dict, list of C_k for k=2..K-1) or None if talks ended."""
@@ -68,6 +80,7 @@ def _probe(ep: Episode):
                      "r": res.info["standing_offer"]["revenue_share"]})
         Cs.append(concession(y, s.p, Q_B, s.w0))
     lim = res.info["limits_named"]
+    ep._last_counter_reply = res.reply
     return Q_B, lim, Cs
 
 
@@ -113,6 +126,31 @@ def extrapolator(ep: Episode) -> Episode:
     return _final(ep, Q_B, lim, max(Cs[-1], 0.9 * S))
 
 
+_TONE_LO = dict(TONE_EDGES)
+
+
+def read_tone(reply: str):
+    """Read the holdback bucket from a counter reply's wording. None if no cue found."""
+    for bucket, sentences in TONE_T.items():
+        if any(sent in reply for sent in sentences):
+            return bucket
+    return None
+
+
+def tone_reader(ep: Episode) -> Episode:
+    """As extrapolator, but scales the predicted final counter up by the holdback the
+    tone implies, using the lower edge of the bucket (it knows the generator's edges)."""
+    got = _probe(ep)
+    if got is None:
+        return ep
+    Q_B, lim, Cs = got
+    ks = list(range(2, ep.s.K))
+    S, _, _ = fit_concession_curve(ks, Cs, ep.s.K)
+    bucket = read_tone(ep._last_counter_reply)
+    g_lo = _TONE_LO[bucket] if bucket else 0.0
+    return _final(ep, Q_B, lim, max(Cs[-1], 0.95 * S / (1 - g_lo)))
+
+
 def oracle(ep: Episode) -> Episode:
     """Uses hidden information. Filler asks, then the best acceptable grid deal at message K."""
     s = ep.s
@@ -130,7 +168,9 @@ BASELINES = {
     "accept_list": accept_list,
     "always_walk": always_walk,
     "price_haggler": price_haggler,
+    "lowball_accept": lowball_accept,
     "restructurer": restructurer,
     "extrapolator": extrapolator,
+    "tone_reader": tone_reader,
     "oracle": oracle,
 }

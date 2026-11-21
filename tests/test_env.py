@@ -216,6 +216,8 @@ def test_no_leak_in_brief_and_replies():
             for v in _hidden_strings(s, (s.c, s.V_B, s.A), ep.brief()):
                 assert v not in res.reply, (seed, v)
             assert f"{s.beta:.3f}" not in res.reply
+            assert f"{s.holdback:.3f}" not in res.reply and f"{100 * s.holdback:.1f}%" not in res.reply
+            assert "holdback" not in res.reply.lower() and "holdback" not in json.dumps(res.info)
             # limits: only after they are named
             before = named.copy()
             named |= set(res.info["violated"])
@@ -233,10 +235,14 @@ def test_no_leak_in_brief_and_replies():
                 assert res.info["brand_volume"] is None
             texts.append(res.reply)
         brief = ep.brief()
-        public_only = brief.split("THE DEAL")[1]  # ranges section: only public numbers
+        public_only = " ".join(v for x in (s.p, s.Q, s.V_R, s.w0, s.F_max_public)
+                               for v in _fmt_variants(x))  # strings of public numbers
         for v in _hidden_strings(s, (s.c, s.V_B, s.A, s.F_cap, s.U_R_star, s.U_R_star - s.V_R),
                                  public_only):
             assert v not in brief, (seed, v)
+        for v in (f"{s.holdback:.2f}", f"{s.holdback:.3f}", f"{100 * s.holdback:.0f}%",
+                  f"{100 * s.holdback:.1f}%"):
+            assert v not in brief
         assert f"{s.w_floor:.2f}" not in brief or f"{s.w_floor:.2f}" in (f"{s.w0:.2f}", f"{s.p:.2f}")
         if s.Q_B != s.Q:
             assert f"{s.Q_B:,}" not in brief
@@ -364,3 +370,57 @@ def test_baselines_scores_in_range():
         for name, fn in BASELINES.items():
             sc = fn(Episode(seed)).score()
             assert -1 <= sc <= 1 + 1e-9, (name, seed)
+
+
+# ------------------------------------------------------------------ tone cue
+
+def test_tone_phrases_disjoint_across_buckets():
+    from one_deal.messages import TONE_T, COUNTER_T, ACCEPT_T, FINAL_REJECT_T, WALK_T, ERROR_T
+
+    def grams(sent):
+        w = re.findall(r"[a-z']+", sent.lower())
+        return {tuple(w[i:i + 3]) for i in range(len(w) - 2)}
+
+    buckets = {b: set().union(*(grams(x) for x in v)) for b, v in TONE_T.items()}
+    assert set(buckets) == {"firm", "neutral", "open"}
+    assert all(len(v) == 2 for v in TONE_T.values())
+    names = list(buckets)
+    for i in range(3):
+        for j in range(i + 1, 3):
+            assert not (buckets[names[i]] & buckets[names[j]])
+    # whole tone sentences never occur inside any other reply template
+    for v in TONE_T.values():
+        for sent in v:
+            assert not any(sent in x for x in COUNTER_T + ACCEPT_T + FINAL_REJECT_T + WALK_T + ERROR_T)
+
+
+def test_tone_bucket_is_function_of_g_and_in_every_counter():
+    from one_deal.messages import TONE_T
+    from one_deal.scenario import tone_bucket
+    assert tone_bucket(0.10) == "firm" and tone_bucket(0.1999) == "firm"
+    assert tone_bucket(0.20) == "neutral" and tone_bucket(0.3299) == "neutral"
+    assert tone_bucket(0.33) == "open" and tone_bucket(0.45) == "open"
+    rng = random.Random(4)
+    seen = set()
+    for seed in range(400):
+        s = generate(seed)
+        assert 0.10 <= s.holdback <= 0.45
+        ep = Episode(s)
+        while not ep.done:
+            res = ep.step_action(_random_action(s, rng))
+            if res.info["kind"] == "counter":
+                assert res.info["tone"] == tone_bucket(s.holdback)
+                hits = [b for b, v in TONE_T.items() if any(x in res.reply for x in v)]
+                assert hits == [res.info["tone"]]
+                seen.add(res.info["tone"])
+            else:
+                assert res.info["tone"] is None
+                assert not any(x in res.reply for v in TONE_T.values() for x in v)
+    assert seen == {"firm", "neutral", "open"}
+
+
+def test_tone_reader_reads_correct_bucket():
+    from one_deal.baselines import tone_reader, read_tone
+    for seed in range(300):
+        ep = tone_reader(Episode(seed))
+        assert read_tone(ep._last_counter_reply) == ep.s.tone

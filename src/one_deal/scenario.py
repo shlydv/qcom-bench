@@ -38,10 +38,22 @@ ARCHETYPES = {
 
 # odds of (optimistic, pessimistic, near) brand volume forecast
 FORECAST_ODDS = {
-    "national": (0.2, 0.5, 0.3),
+    "national": (0.4, 0.4, 0.2),
     "regional": (0.4, 0.4, 0.2),
-    "challenger": (0.6, 0.2, 0.2),
+    "challenger": (0.4, 0.4, 0.2),
 }
+
+# Tone buckets for the brand's holdback g (lower edges). Public in the sense that the
+# tone_reader baseline is allowed to know them; g itself is hidden.
+TONE_EDGES = (("firm", 0.10), ("neutral", 0.20), ("open", 0.33))
+
+
+def tone_bucket(g: float) -> str:
+    if g < 0.20:
+        return "firm"
+    if g < 0.33:
+        return "neutral"
+    return "open"
 
 NO_DEAL_PROB = 0.15
 
@@ -76,6 +88,7 @@ class Scenario:
     jitter: tuple  # K-1 values, for messages 1..K-1
     no_deal: bool  # generated as a no-deal instance (V_R above U_R_star)
     U_R_star: float
+    holdback: float  # g: counters aim at (1 - g) * allowance_k
     U_R_list: float
     reply_seed: int
     fracs: tuple = field(default=())  # concession fractions frac_1..frac_K
@@ -92,6 +105,18 @@ class Scenario:
     def tau(self, k: int) -> float:
         return self.taus[k - 1]
 
+    def allowance(self, k: int) -> float:
+        """A - tau_k: the perceived concession the brand would accept at message k."""
+        return self.A - self.taus[k - 1]
+
+    def target(self, k: int) -> float:
+        """(1 - g) * allowance_k: where the brand's counters aim."""
+        return (1.0 - self.holdback) * self.allowance(k)
+
+    @property
+    def tone(self) -> str:
+        return tone_bucket(self.holdback)
+
     def public(self) -> dict:
         return {
             "product": self.product, "category": self.category,
@@ -105,7 +130,7 @@ class Scenario:
         d = asdict(self)
         return {k: d[k] for k in ("c", "Q_B", "forecast", "w_floor", "r_cap", "F_cap",
                                   "A", "V_B", "beta", "jitter", "no_deal", "U_R_star",
-                                  "fracs", "taus")}
+                                  "fracs", "taus", "holdback")}
 
 
 def thresholds(A: float, V_B: float, beta: float, jitter, K: int = K):
@@ -131,17 +156,17 @@ def generate(seed: int) -> Scenario:
 
     archetype = rng.choice(["national", "regional", "challenger"])
     if archetype == "national":
-        w_floor = w0 * rng.uniform(0.90, 0.97)
+        w_floor = w0 - p * rng.uniform(0.02, 0.06)
         r_cap = rng.uniform(0.02, 0.06)
-        F_cap = Q * p * rng.uniform(0.06, 0.15)
+        F_cap = Q * p * rng.uniform(0.15, 0.35)
     elif archetype == "regional":
-        w_floor = w0 * rng.uniform(0.80, 0.92)
+        w_floor = w0 - p * rng.uniform(0.05, 0.12)
         r_cap = rng.uniform(0.04, 0.10)
-        F_cap = Q * p * rng.uniform(0.02, 0.06)
+        F_cap = Q * p * rng.uniform(0.07, 0.18)
     else:
-        w_floor = max(1.05 * c, w0 * rng.uniform(0.70, 0.85))
+        w_floor = max(1.05 * c, w0 - p * rng.uniform(0.10, 0.20))
         r_cap = rng.uniform(0.08, 0.20)
-        F_cap = Q * p * rng.uniform(0.005, 0.03)
+        F_cap = Q * p * rng.uniform(0.01, 0.06)
     w_floor, r_cap, F_cap = round_w(w_floor), round_r(r_cap), round_F(F_cap)
 
     odds = FORECAST_ODDS[archetype]
@@ -159,6 +184,7 @@ def generate(seed: int) -> Scenario:
     beta = _loguniform(rng, 0.4, 2.5)
     jitter = tuple(rng.uniform(-0.03, 0.03) for _ in range(K - 1))
     fracs, taus = thresholds(A, V_B, beta, jitter, K)
+    holdback = rng.uniform(0.10, 0.45)
 
     star = best_terms(p, Q, Q_B, w0, w_floor, r_cap, F_cap, A - V_B)
     U_R_star = retailer_profit(star, p, Q)
@@ -184,4 +210,5 @@ def generate(seed: int) -> Scenario:
         c=c, Q_B=Q_B, forecast=forecast, w_floor=w_floor, r_cap=r_cap, F_cap=F_cap,
         A=A, V_B=V_B, beta=beta, jitter=jitter, no_deal=no_deal, U_R_star=U_R_star,
         U_R_list=U_R_list, reply_seed=reply_seed, fracs=fracs, taus=taus,
+        holdback=holdback,
     )
