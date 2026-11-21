@@ -45,8 +45,17 @@ class ApiError(RuntimeError):
         self.attempts = attempts
 
 
+class ContextFull(RuntimeError):
+    """Raised by a client when the conversation no longer fits the model's context. That is the
+    agent's doing (it talked or thought too long), not an infrastructure failure: the runner
+    records the episode as abandoned (reason "context_full", score 0), not as an error."""
+
+
 # keys the runner takes OFF a returned assistant message as metadata (never stored in history)
 META_KEYS = ("usage", "retries")
+
+# score of an abandoned episode (text-only turns or the tool-call cap), on every instance
+ABANDONED_SCORE = 0.0
 
 
 class ChatClient(Protocol):
@@ -285,6 +294,9 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
         t0 = time.monotonic()
         try:
             out = client.complete(list(messages), TOOL_SPECS)
+        except ContextFull as e:
+            status, reason, error = "abandoned", "context_full", str(e)
+            break
         except ApiError as e:
             status, error = "error", str(e)
             retries += max(0, e.attempts - 1)
@@ -350,9 +362,12 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
 
     if status == "error":
         sc, outcome = None, "error"
+    elif status == "abandoned":
+        # abandoning is not walking away: it scores 0 on every instance, including no-deal
+        # instances (where an explicit walk_away scores 1). An abandoned episode has no deal.
+        sc, outcome = ABANDONED_SCORE, "abandoned"
     else:
-        sc = score_deal(s, ep.deal)  # an abandoned episode has no deal
-        outcome = ep.outcome if status == "done" else "abandoned"
+        sc, outcome = score_deal(s, ep.deal), ep.outcome
     kinds = [i["kind"] for i in ep.infos]
     hidden = s.hidden()
     hidden.update({"S": s.S, "ballpark_limit": s.ballpark_limit, "U_R_list": s.U_R_list,

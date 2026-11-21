@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from one_deal import cli
-from one_deal.agent import ApiError, HttpChatClient, NUDGE, ScriptedChatClient, run_episode
+from one_deal.agent import ApiError, ContextFull, HttpChatClient, NUDGE, ScriptedChatClient, run_episode
 from one_deal.baselines import BASELINES
 from one_deal.env import Episode, score_deal
 from one_deal.runs import load_records, report, run_many
@@ -103,7 +103,23 @@ def test_two_text_only_turns_abandon():
     s = generate(3)
     assert rec["status"] == "abandoned" and rec["abandoned"] and rec["abandon_reason"] == "text_only"
     assert rec["outcome"] == "abandoned" and rec["final_terms"] is None
-    assert rec["score"] == score_deal(s, None) and rec["text_only_turns"] == 2 and rec["model_turns"] == 2
+    assert rec["score"] == 0.0 and rec["text_only_turns"] == 2 and rec["model_turns"] == 2
+
+
+def _no_deal_seed():
+    return next(sd for sd in range(200) if generate(sd).U_R_star <= generate(sd).V_R)
+
+
+def test_abandoned_scores_zero_on_no_deal_instances():
+    """Abandoning is not walking away: 0 on a no-deal instance, where walk_away scores 1."""
+    sd = _no_deal_seed()
+    assert score_deal(generate(sd), None) == 1.0
+    rec = run_episode(ListClient([{"role": "assistant", "content": "hmm"}]), sd)
+    assert rec["abandoned"] and rec["score"] == 0.0
+    rec = run_episode(ListClient([_tools_msg(_call("get_status", {}))]), sd, max_tool_calls=3)
+    assert rec["abandon_reason"] == "tool_call_cap" and rec["score"] == 0.0
+    rec = run_episode(ListClient([_tools_msg(_call("walk_away", {}))]), sd)
+    assert rec["status"] == "done" and rec["score"] == 1.0
 
 
 def test_text_only_streak_resets():
@@ -116,7 +132,7 @@ def test_text_only_streak_resets():
 def test_tool_call_cap():
     c = ListClient([_tools_msg(_call("get_status", {}))])
     rec = run_episode(c, 3)
-    assert rec["abandoned"] and rec["abandon_reason"] == "tool_call_cap"
+    assert rec["abandoned"] and rec["abandon_reason"] == "tool_call_cap" and rec["score"] == 0.0
     assert rec["tool_calls_total"] == 40 and rec["tool_calls"] == {"get_status": 40}
     rec = run_episode(ListClient([_tools_msg(*[_call("get_status", {}, f"c{i}") for i in range(4)])]), 3,
                       max_tool_calls=6)
@@ -429,3 +445,34 @@ def test_cli_run_requires_settings(tmp_path, monkeypatch):
     assert cli.main(["run", "--n", "1", "--out", str(tmp_path / "x")]) == 2
     assert cli.main(["run", "--n", "1", "--out", str(tmp_path / "x"), "--model", "m",
                      "--base-url", "http://127.0.0.1:9", "--extra-body", "[1]"]) == 2
+
+
+def test_report_counts_abandoned_on_no_deal_instances(tmp_path):
+    sd = _no_deal_seed()
+    out = tmp_path / "ab"
+    run_many(ListClient([{"role": "assistant", "content": "hmm"}]), [sd], out, model_name="m", log=lambda *_: None)
+    txt = report(out, with_baselines=False)
+    assert "abandoned (score 0): 1 (text_only 1, tool_call_cap 0, context_full 0; 1 on no-deal instances" in txt
+    assert "mean 0.000" in txt
+
+
+def test_context_full_is_abandoned_not_error(tmp_path):
+    """A client that cannot fit the conversation any more raises ContextFull: the episode is
+    abandoned (score 0, also on a no-deal instance), not an excluded error."""
+    class Full:
+        def __init__(self):
+            self.n = 0
+
+        def complete(self, messages, tools):
+            self.n += 1
+            if self.n == 1:
+                return _tools_msg(_call("get_status", {}))
+            raise ContextFull("context full: prompt 16300 tokens")
+    for sd in (3, _no_deal_seed()):
+        rec = run_episode(Full(), sd)
+        assert rec["status"] == "abandoned" and rec["abandon_reason"] == "context_full"
+        assert rec["score"] == 0.0 and rec["outcome"] == "abandoned" and "context full" in rec["error"]
+    out = tmp_path / "cf"
+    run_many(lambda sd: Full(), [3, 4], out, model_name="m", log=lambda *_: None)
+    txt = report(out, with_baselines=False)
+    assert "2 scored, 0 errored" in txt and "context_full 2" in txt and "mean 0.000" in txt

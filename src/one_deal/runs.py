@@ -18,6 +18,7 @@ from .scenario import generate
 EPISODES = "episodes.jsonl"
 CONFIG = "config.json"
 STOP = "STOP"
+ABANDON_REASONS = ("text_only", "tool_call_cap", "context_full")  # see agent.run_episode
 
 
 def _now() -> str:
@@ -218,7 +219,7 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True) -> 
     nodeal_inst = [r["score"] for r in ok if best(r) <= 0]
     deals = [r for r in ok if r.get("final_terms") is not None]
     L.append(f"score: mean {_mean(sc):.3f}  median {statistics.median(sc):.3f}  "
-             f"(abandoned episodes count as no deal)")
+             f"(abandoned episodes score 0 on every instance)")
     L.append(f"deal rate: {_pct(len(deals), n)}   early close (deal before message 6): "
              f"{_pct(sum(r['early_close'] for r in deals), len(deals))} of deals")
     L.append(f"share score >= {pass_at:g} (pass-at): {_pct(sum(x >= pass_at for x in sc), n)}   "
@@ -242,11 +243,12 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True) -> 
             by_tool[k] = by_tool.get(k, 0) + v
     L.append("calls by tool: " + ", ".join(f"{k} {v}" for k, v in sorted(by_tool.items())))
     ab = [r for r in ok if r.get("abandoned")]
-    reasons = {}
+    reasons = {k: 0 for k in ABANDON_REASONS}  # always shown, also when 0
     for r in ab:
         reasons[r.get("abandon_reason")] = reasons.get(r.get("abandon_reason"), 0) + 1
-    L.append(f"abandoned: {len(ab)} ({', '.join(f'{k} {v}' for k, v in reasons.items()) or 'none'})   "
-             f"errors: {len(errs)}")
+    ab_nd = sum(1 for r in ab if best(r) <= 0)
+    L.append(f"abandoned (score 0): {len(ab)} ({', '.join(f'{k} {v}' for k, v in reasons.items()) or 'none'}; "
+             f"{ab_nd} on no-deal instances, where walk_away would have scored 1)   errors: {len(errs)}")
     if errs:
         first = errs[0].get("error") or ""
         L.append(f"  first error (seed {errs[0]['seed']}): {first[:160]}")

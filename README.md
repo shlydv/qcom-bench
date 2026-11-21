@@ -288,8 +288,11 @@ scripted baseline through the same tool loop (`ScriptedChatClient`).
 Conversation: a system message (the agent brief), one opening user message (the brand has
 opened with its list terms), then assistant / tool messages. A text-only assistant turn gets
 one user nudge to use a tool; two text-only turns in a row end the episode as abandoned. More
-than `--max-tool-calls` (40) calls is also abandoned. Abandoned episodes score as no deal
-(note: on a no-deal instance that is 1.0). Several tool calls in one assistant message run in
+than `--max-tool-calls` (40) calls is also abandoned, and so is an episode whose conversation no
+longer fits the model's context (the client raises `agent.ContextFull`; reason `context_full`:
+the agent talked or thought too long, so it is not an infrastructure error). Abandoned episodes score 0 on every
+instance, including no-deal instances: walking away has to be an explicit `walk_away` call
+(which scores 1.0 on a no-deal instance). Several tool calls in one assistant message run in
 order. HTTP: timeout 120 s; up to 4 retries with exponential backoff and jitter on timeouts,
 connection errors, 429 (honouring Retry-After) and 5xx; other 4xx fail at once. An API failure
 after retries marks the episode `error`: recorded, excluded from every score statistic,
@@ -325,24 +328,83 @@ The API key is scrubbed from every string written.
 
 `cli report <run_dir> [--pass-at 0.8]` prints: mean and median score; deal rate and the share
 of deals closed before message 6; the share of episodes scoring ≥ pass-at, ≥ 0.95 and ≤ 0;
-the mean on deal and no-deal instances (a no-deal instance scores 1 for no deal, so walking
-is right there); the mean by the brand's hidden forecast type; the share of episodes with a
+the mean on deal and no-deal instances (a no-deal instance scores 1 for an explicit walk_away,
+0 if abandoned); the mean by the brand's hidden forecast type; the share of episodes with a
 stall and with a repeated limit; tool calls per episode, tool errors as a share of calls, text-
-only turns, calls by tool; abandoned (by reason) and errored counts; tokens and latency when
+only turns, calls by tool; abandoned (by reason, and how many on no-deal instances) and errored counts; tokens and latency when
 the API reported them; a histogram (<0, 0, 0-0.2, ..., 0.8-0.95, ≥0.95); and every scripted
 baseline on the SAME seeds for reference (oracle = 1 on deal instances by construction;
 `always_walk` shows what doing nothing earns).
 
 No real model has been run yet. Everything above was exercised with scripted clients and a
-local HTTP stub only.
+local HTTP stub only (see "Kaggle run" for the first real run).
+
+## Kaggle run (`kaggle/`)
+
+First real agents: `Qwen/Qwen3-4B` and `Qwen/Qwen3-1.7B` on a Kaggle "GPU T4 x2" session.
+
+```bash
+python kaggle/build.py first-run     # writes kaggle/01_first_run/{01_first_run.ipynb,kernel-metadata.json}
+```
+
+The notebook is self-contained: it embeds `src/one_deal/*.py`, `kaggle/qwen_client.py`,
+`kaggle/first_run.py` and the Qwen3 tokenizer-config fixture as a base64 tar.gz, unpacks them
+to `/kaggle/working/repo`, and stamps the git commit (`+dirty` if the tree, apart from the
+build folder, has uncommitted changes) in its first cell. Kernel `shlydv/one-deal-first-run`,
+private, GPU (T4), internet on. Pushing, status and output download are done with the Kaggle
+CLI by the repo owner; nothing here calls Kaggle.
+
+What the kernel does (budget 110 minutes; every stage checks the time left and skips itself
+if it is short; no stage error stops the notebook):
+1. Prints `nvidia-smi`, the GPU count and torch's version (from package metadata).
+2. `pip install -q vllm`; prints the tail, the time and the vllm / torch / transformers
+   versions; checks `import torch` + CUDA in a subprocess afterwards.
+3. Unpacks the payload and imports `one_deal`, `qwen_client`, `first_run`.
+4. One `vllm serve` per model (4B on GPU 0 :8000, 1.7B on GPU 1 :8001; fp16, 0.90 GPU memory,
+   32 sequences, 16,384 context), health wait up to 20 min. If vLLM did not install or a
+   server is not healthy, that model falls back to transformers (`HFBatchClient`) on the same
+   GPU; if torch itself is broken, the model is skipped. One GPU: models run one after the other.
+5. Smoke test: seeds 0-2, 3 workers; prints one transcript per model, tool errors and
+   truncated-thinking turns.
+6. Full run: seeds 0..99, both models at once, deadline from the time left; workers per model
+   (4B: 8, its KV cache holds only about 35k tokens; 1.7B: 16). Run config holds model, backend,
+   workers, sampling, thinking flag, versions and commit.
+7. `report(...)` per run, printed and written to `runs/<model>/report.txt`, with the backend and
+   generation throughput (completion tokens/s) in the header.
+8. Always: stops servers, copies vLLM logs to `logs/`, writes `summary.json` (per model: backend,
+   n scored, mean, median, deal rate, shares >= 0.8 / >= 0.95 / <= 0, abandoned (by reason,
+   context_full separately), workers, errors,
+   tool-error rate, truncated-thinking turns, throughput) and prints the total minutes.
+
+How the model is driven (`kaggle/qwen_client.py`): no server-side tool parsing. The client
+renders the prompt with the model's own chat template (tools in the template, thinking on),
+calls the raw `/v1/completions` endpoint (temperature 0.6, top_p 0.95, top_k 20, max 4,096 new
+tokens, cut to what fits in the 16,384 context; stop `<|im_end|>`, special tokens kept) and parses the text itself
+(`parse_qwen_output`): the `<think>` block becomes `reasoning_content`, every `<tool_call>` block
+an OpenAI-format tool call. A block with broken JSON becomes a call whose arguments are not
+valid JSON, so the runner answers it with a tool error; a turn whose thinking ran out of tokens
+has no tool calls (`truncated_thinking: true`) and gets the usual nudge. Only the newest
+assistant turn's reasoning goes back into the prompt (`keep_reasoning_turns=1`); the saved
+history keeps all of it. A prompt that leaves fewer than 256 tokens for the answer ends the
+episode as abandoned (`context_full`, score 0), not as an error.
+
+Local tests (`tests/test_kaggle_qwen.py`, need `jinja2` for the rendering and stub-server tests:
+`uv pip install --python .venv/bin/python --index-url https://pypi.org/simple jinja2`) cover the
+parser, the template rendering of a real history, the client against a local stub server that
+answers in Qwen3 text (same scores as the scripted policy), the transformers batching queue with a
+fake model, the run stages end to end on the stub, and the notebook builder. Nothing was run on a
+GPU: vLLM flags, install time, memory and the real `generate` path are untested.
 
 ## Open issues
 - A proposal inside every named limit and inside the ballpark is engaged even if it is the same
   proposal as last time, so a player who knows (or guesses) a proposal is above the allowance
   can still pad rounds with it; the risk is that it gets accepted. Each of the three limits can
   also be named once, by breaking it, for one engaged round each.
-- An abandoned episode on a no-deal instance scores 1.0 (no deal is right there), so a model
-  that never acts still earns `always_walk`'s 0.148-ish mean.
+- Closed: an abandoned episode (text-only turns or the tool-call cap) used to score like walking
+  away, 1.0 on a no-deal instance, so a model that never acted still earned `always_walk`'s
+  0.148-ish mean. It now scores 0 on every instance; only an explicit `walk_away` earns the 1.0.
+  The report counts abandoned episodes on no-deal instances. Scripted baselines never abandon,
+  so their tables are unchanged.
 
 ## Design history
 Version 1 (initial rules) (no holdback; tighter limits: national w_floor = w0·U(0.90,0.97),
