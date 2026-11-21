@@ -8,8 +8,9 @@ from typing import Optional, Union
 
 from .brand import Brand
 from .economics import Terms, retailer_profit
-from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, NOT_ENGAGED_LINE, OFF_TOPIC_T, STALL_T, TONE_T,
-                       VOLUME_T, WALK_T, ActionError, Replier, brief, parse_message,
+from .messages import (ACCEPT_T, COUNTER_T, ERROR_T, FINAL_REJECT_T, FORMAT_HELP, NO_FURTHER,
+                       NOT_ENGAGED_LINE, OFF_TOPIC_T, REPEATED_LIMIT_T, STALL_T, TONE_T,
+                       VOLUME_T, WALK_T, ActionError, Replier, agent_brief, brief, parse_message,
                        terms_line, terms_words, validate_action)
 from .scenario import Scenario, generate
 
@@ -47,11 +48,18 @@ class Episode:
         self.named_limits: dict = {}
         self.volume_known = False
         self._brief = brief(self.s)
+        # tool layer bookkeeping (see tools.py); unused by the text interface
+        self.tool_calls: dict = {}
+        self.tool_errors = 0
         self.transcript = [{"role": "brand", "k": 0, "text": self._brief}]
         self.infos: list = []  # the info dict of every step, in order
 
     def brief(self) -> str:
         return self._brief
+
+    def agent_brief(self) -> str:
+        """Brief for tool-calling agents: no forecast, no hidden number (see tools.py)."""
+        return agent_brief(self.s)
 
     @property
     def standing(self) -> Terms:
@@ -127,6 +135,16 @@ class Episode:
                 body = pick(VOLUME_T).format(qb=s.Q_B)
             elif kind == "stall":
                 body = pick(STALL_T)
+            elif kind == "repeated_limit":
+                # restate the already-named limit(s); name any limit broken for the first time
+                self.named_limits.update(dec.violated)
+                info["violated"] = dict(dec.violated)
+                info["repeated_limits"] = sorted(dec.repeated)
+                parts = [pick(REPEATED_LIMIT_T), self.replier.limits_sentence(dec.repeated)]
+                if dec.violated:
+                    parts.append(self.replier.limits_sentence(dec.violated))
+                parts.append(NO_FURTHER)
+                body = " ".join(parts)
             else:  # off_topic
                 body = pick(OFF_TOPIC_T)
         engaged = dec is not None and dec.engaged

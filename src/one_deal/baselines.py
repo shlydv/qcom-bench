@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 
-from .economics import Terms, best_grid_terms, concession, retailer_profit
+from .economics import EPS, Terms, best_grid_terms, concession, retailer_profit, round_for_brand
 from .env import Episode
 from .messages import TONE_T
 from .scenario import TONE_EDGES
@@ -60,6 +60,27 @@ def _terms(d: dict) -> Terms:
 def _along(base: Terms, x: Terms, f: float) -> Terms:
     """base + f*(x - base)."""
     return Terms(base.w + f * (x.w - base.w), base.F + f * (x.F - base.F), base.r + f * (x.r - base.r))
+
+
+def _respect_named(x: Terms, named: dict) -> Terms:
+    """Move any field past a limit the brand has already named back onto that limit. Since
+    version 4 re-breaking a named limit is not productive (the brand only repeats itself)."""
+    return Terms(max(x.w, named.get("wholesale_price_floor", -math.inf)),
+                 min(x.F, named.get("listing_fee_cap", math.inf)),
+                 min(x.r, named.get("revenue_share_cap", math.inf)))
+
+
+def _floored(ep: Episode, x: Terms, named: dict):
+    """x with named limits respected and, if that left it worth less than FLOOR*V_R, pushed
+    further from list terms in the same direction (named limits respected again). Returns None
+    if the result is still worth less than V_R: nothing in that direction is worth having."""
+    s = ep.s
+    L = s.list_terms
+    x = _public_clip(ep, _respect_named(x, named))
+    f = _floor_factor(ep, L, x)
+    if f > 1.0:
+        x = _public_clip(ep, _respect_named(_along(L, x, f), named))
+    return None if _u_r(ep, x) < s.V_R else x
 
 
 def _public_clip(ep: Episode, x: Terms) -> Terms:
@@ -119,6 +140,7 @@ def ladder(ep: Episode) -> Episode:
         res = ep.step_action(propose(x))
         if res.done:
             return ep
+        named = res.info["limits_named"]
         if res.info["kind"] == "counter":
             last_counter = _terms(res.info["standing_offer"])
             if _u_r(ep, last_counter) - _u_r(ep, L) < 1.0:
@@ -127,17 +149,16 @@ def ladder(ep: Episode) -> Episode:
             else:
                 f = max(STEP_UP, _floor_factor(ep, L, last_counter))
                 x = _public_clip(ep, _along(L, last_counter, f))
-        else:  # stall: halve the distance from list, but not below the floor
+        else:  # stall (or repeated limit): halve the distance from list, not below the floor
             f = max(0.5, min(1.0, _floor_factor(ep, L, x)))
             x = _public_clip(ep, _along(L, x, f))
+        x = _floored(ep, x, named)
+        if x is None:  # within the named limits nothing beats the outside option
+            ep.step_action(WALK)
+            return ep
     if last_counter is None:
         return _close_or_walk(ep, ACCEPT, ep.standing)
-    lim = res.info["limits_named"]
-    y = _along(L, last_counter, FINAL_PUSH)
-    y = Terms(max(y.w, lim.get("wholesale_price_floor", 0.0)),
-              min(y.F, lim.get("listing_fee_cap", math.inf)),
-              min(y.r, lim.get("revenue_share_cap", math.inf)))
-    y = _public_clip(ep, y)
+    y = _public_clip(ep, _respect_named(_along(L, last_counter, FINAL_PUSH), res.info["limits_named"]))
     return _close_or_walk(ep, propose(y), y)
 
 
@@ -193,20 +214,27 @@ def _probe(ep: Episode):
     kn = _Knowledge(ep)
     kn.update(ep, ep.step_action(ASK_VOLUME))
     L = s.list_terms
-    corner = Terms(0.0, math.floor(s.F_max_public), 0.5)
-    c_corner = concession(corner, s.p, kn.Q_B, s.w0)
-    floor_level = c_corner * _floor_factor(ep, L, corner)  # C where U_R = FLOOR * V_R
-    level = max(OPEN_LEVEL * kn.Q_B * s.w0, floor_level)
+    public_corner = Terms(0.0, math.floor(s.F_max_public), 0.5)
+    level = OPEN_LEVEL * kn.Q_B * s.w0
     for _ in range(2, s.K):
+        # aim at the public corner with every named limit put in place (v4: re-breaking a
+        # named limit is not productive)
+        corner = _respect_named(public_corner, kn.named)
+        c_corner = concession(corner, s.p, kn.Q_B, s.w0)
+        if _u_r(ep, corner) < s.V_R or c_corner <= 0:
+            ep.step_action(WALK)  # within the named limits nothing beats the outside option
+            return None
+        floor_level = c_corner * _floor_factor(ep, L, corner)  # C where U_R = FLOOR * V_R
+        level = max(level, floor_level, OPEN_LEVEL * kn.Q_B * s.w0)
         x = _public_clip(ep, _along(L, corner, min(1.0, level / c_corner)))
         res = ep.step_action(propose(x))
         if res.done:
             return None
         kn.update(ep, res)
         if res.info["kind"] == "counter":
-            level = max(STEP_UP * kn.counters[-1][1], OPEN_LEVEL * kn.Q_B * s.w0, floor_level)
-        else:
-            level = max(0.5 * level, floor_level)
+            level = STEP_UP * kn.counters[-1][1]
+        else:  # stall or repeated limit: halve (the floors are re-applied next round)
+            level = 0.5 * level
     return kn
 
 
@@ -286,18 +314,52 @@ def tone_reader(ep: Episode) -> Episode:
     return _final(ep, kn, max(kn.counters[-1][1], 0.95 * S / (1 - g_lo)))
 
 
+def _oracle_probe(s, n_next: int, named: dict):
+    """An engaged probe the brand will not accept at engaged round n_next, using hidden info.
+    First choice: a point inside the brand box (so it never repeats a named limit) on the line
+    from list terms to the box corner, at C = min(1.2*S, C(corner)), if that exceeds
+    allowance(n_next). Otherwise: the box corner pushed one tick past a limit not yet named
+    (in the ballpark, never acceptable). None if neither exists."""
+    L = s.list_terms
+    box_corner = Terms(s.w_floor, s.F_cap, s.r_cap)
+    c_box = concession(box_corner, s.p, s.Q_B, s.w0)
+    allow = s.allowance(n_next)
+    goal = min(1.2 * s.S, c_box)
+    if c_box > 0 and goal > allow + EPS:
+        x = round_for_brand(_along(L, box_corner, goal / c_box))
+        if concession(x, s.p, s.Q_B, s.w0) > allow + EPS:
+            return x
+    for f, x in (("w", Terms(round(s.w_floor - 0.01, 2), s.F_cap, s.r_cap)),
+                 ("F", Terms(s.w_floor, s.F_cap + 1, s.r_cap)),
+                 ("r", Terms(s.w_floor, s.F_cap, round(s.r_cap + 0.001, 3)))):
+        if f in named or x.w < 0 or x.F > s.F_max_public or x.r > 0.5:
+            continue
+        if concession(x, s.p, s.Q_B, s.w0) <= s.ballpark_limit:
+            return x
+    return None
+
+
 def oracle(ep: Episode) -> Episode:
-    """Uses hidden information. Message 1 ask volume; messages 2..K-1 a price-only probe at
-    raw C = 1.2*S (inside the ballpark, above every allowance before K); message K the best
-    acceptable grid deal, best_grid_terms(S). Walks away at once on no-deal instances."""
+    """Uses hidden information. Message 1 ask volume; messages 2..K-1 engaged probes the brand
+    cannot accept (see _oracle_probe); message K the best acceptable grid deal,
+    best_grid_terms(S). Walks away at once on no-deal instances. If no such probe exists it
+    proposes best_grid_terms(allowance(n)) at once (never observed on 3,000 seeds)."""
     s = ep.s
     if s.U_R_star - s.V_R <= 0:
         ep.step_action(WALK)
         return ep
-    ep.step_action(ASK_VOLUME)
-    probe = Terms(round(s.w0 - 1.2 * s.S / s.Q_B, 2), 0.0, 0.0)
+    res = ep.step_action(ASK_VOLUME)
     for _ in range(2, s.K):
-        if ep.step_action(propose(probe)).done:
+        named = {"w" if k == "wholesale_price_floor" else "F" if k == "listing_fee_cap" else "r": v
+                 for k, v in res.info["limits_named"].items()}
+        probe = _oracle_probe(s, ep.brand.n + 1, named)
+        if probe is None:  # pragma: no cover - fallback, see docstring
+            budget = s.allowance(ep.brand.n + 1)
+            x = best_grid_terms(s.p, s.Q, s.Q_B, s.w0, s.w_floor, s.r_cap, s.F_cap, budget)
+            ep.step_action(propose(x))
+            return ep
+        res = ep.step_action(propose(probe))
+        if res.done:
             return ep
     x = best_grid_terms(s.p, s.Q, s.Q_B, s.w0, s.w_floor, s.r_cap, s.F_cap, s.S)
     ep.step_action(propose(x))

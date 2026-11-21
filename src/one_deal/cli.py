@@ -1,13 +1,17 @@
-"""Command line: baselines table, human play, show brief."""
+"""Command line: baselines table, human play, show brief, agent run and run report."""
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import statistics
 import sys
 
+from .agent import ENV_API_KEY, ENV_BASE_URL, ENV_MODEL, HttpChatClient, ScriptedChatClient
 from .baselines import BASELINES
 from .env import Episode
+from .runs import report, run_many
 from .scenario import generate
 
 
@@ -98,15 +102,77 @@ def main(argv=None):
     pl.add_argument("--seed", type=int, default=0)
     sh = sub.add_parser("show")
     sh.add_argument("--seed", type=int, default=0)
+    sh.add_argument("--agent", action="store_true", help="print the tool-agent brief instead")
+    r = sub.add_parser("run", help="play seeds with a model (or a scripted baseline) through the tools")
+    r.add_argument("--n", type=int, default=100)
+    r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--out", required=True, help="run folder, e.g. runs/<name>")
+    r.add_argument("--model", default=None, help=f"model name (or env {ENV_MODEL})")
+    r.add_argument("--base-url", default=None, help=f"OpenAI-compatible base URL (or env {ENV_BASE_URL})")
+    r.add_argument("--scripted", default=None, choices=sorted(BASELINES),
+                   help="play a scripted baseline through the tools instead of a model (no network)")
+    r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--deadline-minutes", type=float, default=120.0)
+    r.add_argument("--timeout", type=float, default=120.0, help="seconds per HTTP request")
+    r.add_argument("--temperature", type=float, default=None)
+    r.add_argument("--max-tokens", type=int, default=2048)
+    r.add_argument("--extra-body", default=None, help="JSON object merged into every request body")
+    r.add_argument("--max-tool-calls", type=int, default=40)
+    r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
+    rp = sub.add_parser("report", help="summarise a run folder")
+    rp.add_argument("run_dir")
+    rp.add_argument("--pass-at", type=float, default=0.8)
+    rp.add_argument("--no-baselines", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "baselines":
         rows, n_nodeal, counts = run_baselines(a.n, a.seed)
         print(format_table(rows, a.n, a.seed, n_nodeal, counts))
     elif a.cmd == "play":
         play(a.seed)
+    elif a.cmd == "run":
+        return cmd_run(a)
+    elif a.cmd == "report":
+        print(report(a.run_dir, pass_at=a.pass_at, with_baselines=not a.no_baselines))
     else:
-        print(Episode(a.seed).brief())
+        ep = Episode(a.seed)
+        print(ep.agent_brief() if a.agent else ep.brief())
     return 0
+
+
+def cmd_run(a) -> int:
+    seeds = list(range(a.seed, a.seed + a.n))
+    if a.scripted:
+        name = f"scripted:{a.scripted}"
+        client = lambda sd: ScriptedChatClient(a.scripted, sd)  # per-episode state
+        cfg = {"model": name, "scripted": a.scripted, "base_url": None}
+        secret = None
+    else:
+        base_url = a.base_url or os.environ.get(ENV_BASE_URL)
+        name = a.model or os.environ.get(ENV_MODEL)
+        secret = os.environ.get(ENV_API_KEY) or None  # environment only; never a flag
+        extra = None
+        if a.extra_body:
+            try:
+                extra = json.loads(a.extra_body)
+            except json.JSONDecodeError as e:
+                print(f"--extra-body is not valid JSON: {e}", file=sys.stderr)
+                return 2
+            if not isinstance(extra, dict):
+                print("--extra-body must be a JSON object", file=sys.stderr)
+                return 2
+        try:
+            client = HttpChatClient(base_url, name, secret, timeout=a.timeout, temperature=a.temperature,
+                                    max_tokens=a.max_tokens, extra_body=extra)
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            return 2
+        cfg = {"model": name, "scripted": None, "base_url": base_url, "timeout": a.timeout,
+               "temperature": a.temperature, "max_tokens": a.max_tokens, "extra_body": extra,
+               "api_key_set": secret is not None}
+    res = run_many(client, seeds, a.out, workers=a.workers, deadline_minutes=a.deadline_minutes,
+                   model_name=name, config=cfg, retry_errors=a.retry_errors,
+                   max_tool_calls=a.max_tool_calls, secret=secret)
+    return 0 if res["errors"] == 0 else 1
 
 
 if __name__ == "__main__":

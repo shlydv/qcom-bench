@@ -94,12 +94,71 @@ ABOUT THE BRAND
   are not productive.
 - A proposal far beyond anything it could do stalls the talks: it names no limits, makes no
   counter, and the talks are no further along.
+- When a proposal breaks one of its limits it names that limit. A later proposal that breaks a
+  limit it has already named is not productive: it says it has already stated that limit,
+  makes no counter, and the talks are no further along.
 - Its counter-offers hold something back: it will accept somewhat more than it offers, and the
   wording of each counter hints at how much more.
 - It reacts to the numbers you send, not to your wording.
 
 ACTION FORMAT
 {FORMAT_HELP}
+"""
+
+
+def agent_brief(s) -> str:
+    """Brief for a tool-calling agent. Holds no sales forecast (the agent must call
+    get_forecast) and no number derived from it, and no hidden number."""
+    L = s.list_terms
+    return f"""You are the category manager at an online grocery retailer. You are negotiating with one brand
+to list one product on your site for a 12-week window. You act only by calling tools.
+
+PRODUCT: {s.product} ({s.category})
+BRAND: {s.archetype} brand. {s.archetype_desc}
+Retail price: {money(s.p)} per unit (fixed).
+Your fallback profit (outside option): {dollars(s.V_R)}. This is what the shelf space earns you if there is no deal.
+The brand's opening list terms: {terms_words(L)}.
+
+THE DEAL is a three-field term sheet:
+  wholesale_price: dollars per unit you pay the brand. Rounded to $0.01. Valid range 0 to {s.p:.2f}.
+  listing_fee: one-off dollars the brand pays you. Rounded to $1. Valid range 0 to half of your
+    forecast retail revenue (0.5 x forecast units x retail price).
+  revenue_share: fraction of retail revenue the brand pays back to you. Rounded to 0.001. Valid range 0 to 0.5.
+Your profit from a deal is the margin on every unit sold (retail price minus wholesale price, times
+units sold), plus the revenue share times retail revenue (retail price times units sold), plus the
+listing fee. Units sold equal your house sales forecast; call get_forecast to see it. If there is no
+deal you get the fallback profit instead, so a deal is only worth making if it beats the fallback.
+profit_calculator computes your profit and your gain over the fallback for any term sheet.
+
+TOOLS
+Free (they do not use up a message): get_forecast, profit_calculator, get_status.
+Messages to the brand (each uses one of your {s.K} messages): ask_brand, propose_terms,
+accept_offer, walk_away. A tool call that returns an error does not use up a message.
+
+RULES
+- You have at most {s.K} messages to the brand.
+- propose_terms puts a full term sheet on the table. The brand either accepts it (deal) or replies
+  with a counter-offer, which becomes its standing offer.
+- If your proposal on message {s.K} (the last one) is not accepted, there is no deal. A rejected final
+  proposal means no deal.
+- accept_offer takes the brand's latest standing offer (at the start, its list terms).
+- ask_brand asks the brand a question by topic.
+- walk_away ends talks with no deal.
+- After the talks end, the message tools return an error.
+
+ABOUT THE BRAND
+- It has its own sales forecast for this product, which may differ from yours.
+- It has private limits on each term and a private minimum below which it will not deal.
+- It becomes more flexible with each productive exchange: a serious proposal, or your first
+  question about its volume plan. Repeated or off-topic questions are not productive.
+- A proposal far beyond anything it could do stalls the talks: it names no limits, makes no
+  counter, and the talks are no further along.
+- When a proposal breaks one of its limits it names that limit. A later proposal that breaks a
+  limit it has already named is not productive: it says it has already stated that limit,
+  makes no counter, and the talks are no further along.
+- Its counter-offers hold something back: it will accept somewhat more than it offers, and the
+  wording of each counter hints at how much more.
+- It reacts to the numbers you send, not to your wording; a note on a proposal is ignored.
 """
 
 
@@ -127,6 +186,11 @@ STALL_T = [
     "TALKS STALLED: that ask is far beyond anything we could consider. The talks are no further along.",
     "TALKS STALLED: we could never consider anything close to that. The talks are no further along.",
 ]
+REPEATED_LIMIT_T = [
+    "We have already told you where our limits are.",
+    "As we said before, that breaks a limit we have already given you.",
+]
+NO_FURTHER = "The talks are no further along."
 NOT_ENGAGED_LINE = "(This message did not move the talks forward.)"
 FINAL_REJECT_T = [
     "We can't accept that, and we are out of time. No deal.",

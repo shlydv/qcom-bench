@@ -96,11 +96,12 @@ def _rand_terms(s, rng):
 
 def test_brand_accept_and_counter_rules():
     rng = random.Random(77)
-    n_acc = n_cnt = n_scaled = n_stall = 0
+    n_acc = n_cnt = n_scaled = n_stall = n_rep = 0
     for seed in range(1500):
         s = generate(seed)
         b = Brand(s)
         n = 0
+        named = {}
         for k in range(1, K + 1):
             raw = _rand_terms(s, rng)
             act = {"action": "propose", "wholesale_price": raw.w, "listing_fee": raw.F,
@@ -116,6 +117,24 @@ def test_brand_accept_and_counter_rules():
                 if d.done:
                     break
                 continue
+            xc = Terms(min(max(x.w, s.w_floor), s.p), min(x.F, s.F_cap), min(x.r, s.r_cap))
+            exp_v = {}
+            if xc.w != x.w: exp_v["w"] = s.w_floor
+            if xc.F != x.F: exp_v["F"] = s.F_cap
+            if xc.r != x.r: exp_v["r"] = s.r_cap
+            if set(exp_v) & set(named):
+                # breaks a limit named earlier: not engaged, no counter, new limits still named
+                assert d.kind == "repeated_limit" and not d.engaged and b.n == n
+                assert d.repeated == {f: v for f, v in exp_v.items() if f in named}
+                assert d.violated == {f: v for f, v in exp_v.items() if f not in named}
+                assert d.counter is None and b.standing == standing_before
+                assert d.done == (k == K)
+                named.update(exp_v)
+                n_rep += 1
+                if d.done:
+                    break
+                continue
+            named.update(exp_v)
             n += 1
             assert d.engaged and b.n == n
             allowance = s.allowance(n)
@@ -143,11 +162,6 @@ def test_brand_accept_and_counter_rules():
             assert cy <= target + EPS
             assert brand_profit(y, s.p, s.Q_B, s.c) >= s.V_B - EPS  # never below walk-away
             # violated fields are named with their exact limits
-            xc = Terms(min(max(x.w, s.w_floor), s.p), min(x.F, s.F_cap), min(x.r, s.r_cap))
-            exp_v = {}
-            if xc.w != x.w: exp_v["w"] = s.w_floor
-            if xc.F != x.F: exp_v["F"] = s.F_cap
-            if xc.r != x.r: exp_v["r"] = s.r_cap
             assert d.violated == exp_v
             L = s.list_terms
             if not d.scaled:
@@ -169,4 +183,4 @@ def test_brand_accept_and_counter_rules():
                 # within rounding of the target
                 slack = s.Q_B * 0.01 + 1 + s.Q_B * s.p * 0.001
                 assert target - cy <= slack + EPS
-    assert n_acc > 100 and n_cnt > 1000 and n_scaled > 500 and n_stall > 100
+    assert n_acc > 100 and n_cnt > 1000 and n_scaled > 500 and n_stall > 100 and n_rep > 100

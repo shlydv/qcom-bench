@@ -19,6 +19,9 @@ uv pip install --python .venv/bin/python --index-url https://pypi.org/simple pyt
 PYTHONPATH=src python3 -m one_deal.cli show --seed 7              # print the brief
 PYTHONPATH=src python3 -m one_deal.cli play --seed 7              # play in the terminal
 PYTHONPATH=src python3 -m one_deal.cli baselines --n 2000 --seed 0
+PYTHONPATH=src python3 -m one_deal.cli show --seed 7 --agent      # the tool-agent brief
+PYTHONPATH=src python3 -m one_deal.cli run --scripted tone_reader --n 200 --seed 0 --out runs/demo
+PYTHONPATH=src python3 -m one_deal.cli report runs/demo
 ```
 
 (or `uv pip install --python .venv/bin/python -e .` and drop `PYTHONPATH`.)
@@ -37,6 +40,7 @@ ep.transcript                # list of {"role", "k", "text"}
 ```
 
 `step_action(dict)` plays a structured action without text parsing (used by the baselines).
+`ep.agent_brief()` is the brief for tool-calling agents (see "Tool-calling agents").
 
 ## Rules
 
@@ -91,8 +95,9 @@ The full allowance S is reachable only if all K messages are engaged.
 A model message is ENGAGED if it is (i) the first `ask` with topic volume, or (ii) a valid
 proposal whose raw perceived concession C(x) ≤ rho·S (C on the rounded, range-validated
 proposal, before clipping to the brand box; a proposal above list terms has C < 0 and is
-engaged). Not engaged: a repeated or off-topic ask, a format error, a proposal with
-C(x) > rho·S. n_k counts engaged messages among 1..k, including message k.
+engaged) and that breaks no limit the brand has already named in this episode. Not engaged: a
+repeated or off-topic ask, a format error, a proposal with C(x) > rho·S, a proposal that breaks
+an already-named limit. n_k counts engaged messages among 1..k, including message k.
 
 The brand opens with (w0, 0, 0) as its standing offer. On message k:
 - `propose`: validated against the public ranges (NaN, inf, bools, strings, negatives and
@@ -100,6 +105,13 @@ The brand opens with (w0, 0, 0) as its standing offer. On message k:
   - C(x) > rho·S: STALL. The reply says the ask is far beyond anything it could consider and
     the talks are no further along ("TALKS STALLED: ..."). No limits named, no counter, no
     tone sentence, standing offer unchanged. On message K this ends with no deal.
+  - otherwise, if the proposal breaks a limit the brand has ALREADY NAMED earlier in this
+    episode (w below a named floor, F above a named cap, r above a named cap; checked on the
+    rounded proposal): REPEATED LIMIT. Not engaged. The reply says it has already stated that
+    limit, restates it, and says the talks are no further along; no counter, no tone sentence,
+    standing offer unchanged (`info["kind"] == "repeated_limit"`, `info["repeated_limits"]`).
+    If the same proposal also breaks a limit not yet named, that limit is named in the same
+    reply and remembered, but the message is still not engaged. On message K: no deal.
   - otherwise (engaged), with x_c = x clipped into the box and `violated` = fields the clip changed:
     - nothing violated and C(x) ≤ allowance(n_k): accept, deal at x.
     - else if k = K: no deal.
@@ -148,7 +160,8 @@ table; the coordinator gave 1.6 and 1.3, I picked 0.10 and 1.05.
 1. `accept_list`: accept at message 1.
 2. `always_walk`: walk at message 1.
 3. `price_haggler`: propose (0.85·w0, 0, 0) on messages 1..K−1; at K accept the standing
-   offer or walk. Probes can be accepted early (no V_R check on them).
+   offer or walk. Probes can be accepted early (no V_R check on them). Left naive on purpose
+   in version 4: once its price breaks the named floor, its repeats are not engaged.
 4. `lowball_accept`: absurd public corner (0, max fee, 0.5) on messages 1..K−1, then accept
    or walk. The corner is always out of the ballpark, so every probe stalls and it ends
    up choosing between list terms and walking.
@@ -157,9 +170,13 @@ table; the coordinator gave 1.6 and 1.3, I picked 0.10 and 1.05.
    at least 1.05·V_R; after a counter, asks 1.6× the counter's distance from list (same mix,
    and never below the 1.05·V_R floor; if the counter is the list terms it re-asks); after a
    stall, halves its distance from list (not below the floor); at K proposes 1.3× the last
-   counter's distance from list, clipped to named limits, or walks.
+   counter's distance from list, clipped to named limits, or walks. Since version 4 every
+   probe is also clipped to the named limits, then pushed further out in the same direction
+   if the clip left it under 1.05·V_R; if it is still under V_R it walks.
 6. `restructurer`: message 1 asks volume. Messages 2..K−1 are probes on the line from list
-   toward the public corner, sized by the brand's perceived concession (it knows Q_B):
+   toward the public corner with every named limit put in place (version 4; before, the
+   public corner (0, max fee, 0.5)), sized by the brand's perceived concession (it knows Q_B);
+   it walks if that corner is worth less than V_R:
    opening C = 0.10·Q_B·w0 (or the level worth 1.05·V_R, if higher), then 1.6× the last
    counter's C (same floors), halved after a stall. At K it proposes
    `best_grid_terms(C(last counter))` inside a box known to lie within the brand's box
@@ -170,11 +187,13 @@ table; the coordinator gave 1.6 and 1.3, I picked 0.10 and 1.05.
 8. `tone_reader`: as 7, final budget max(C_last, 0.95·S'/(1 − g_lo)), g_lo = lower edge of
    the tone bucket read from the last counter's wording (0.10, 0.20, 0.33). It knows the
    generator's bucket edges, which a model under test does not. Probes are the same as 6.
-9. `oracle` (hidden info): message 1 asks volume; messages 2..K−1 a price-only probe at
-   raw C = 1.2·S (in the ballpark, above every allowance before K, so never accepted);
-   message K `best_grid_terms(S)`. Walks away at once on no-deal instances.
+9. `oracle` (hidden info): message 1 asks volume; messages 2..K−1 a probe the brand cannot
+   accept: inside the brand box on the line from list to the box corner at C = min(1.2·S,
+   C(corner)) when that exceeds the coming allowance, otherwise the box corner one tick past a
+   limit not yet named (version 4: a price-only probe below the floor would repeat a named
+   limit); message K `best_grid_terms(S)`. Walks away at once on no-deal instances.
 
-Output of `python -m one_deal.cli baselines --n 2000 --seed 0`:
+Output of `python -m one_deal.cli baselines --n 2000 --seed 0` (version 4):
 
 ```
 seeds 0..1999 (n=2000); no-deal instances: 297; brand forecast optimistic/pessimistic/near: 800/758/442
@@ -182,12 +201,12 @@ baseline          mean  median  deal%  early%  stall%    <0%  dealInst  noDeal  
 ------------------------------------------------------------------------------------------------------
 accept_list     -0.396  -0.313 100.0%  100.0%    0.0%  71.5%    -0.291  -1.000  -0.403  -0.406  -0.368
 always_walk      0.148   0.000   0.0%    nan%    0.0%   0.0%     0.000   1.000   0.144   0.152   0.152
-price_haggler    0.312   0.330  71.0%   36.8%    0.0%   6.1%     0.293   0.421   0.274   0.329   0.354
+price_haggler    0.242   0.175  58.5%   44.7%    0.0%   6.1%     0.211   0.421   0.224   0.239   0.279
 lowball_accept   0.184   0.000  28.4%    0.0%  100.0%   0.0%     0.042   1.000   0.180   0.186   0.187
-ladder           0.366   0.239  81.5%   83.9%    3.8%   0.1%     0.256   0.993   0.365   0.359   0.378
-restructurer     0.446   0.409  79.7%   70.7%    3.0%   0.0%     0.350   1.000   0.418   0.457   0.481
-extrapolator     0.455   0.412  81.3%   69.3%    3.0%   0.0%     0.360   1.000   0.424   0.466   0.490
-tone_reader      0.474   0.426  82.6%   68.2%    3.0%   0.0%     0.382   1.000   0.445   0.482   0.513
+ladder           0.342   0.223  82.3%   95.9%    3.6%   0.0%     0.227   1.000   0.330   0.348   0.353
+restructurer     0.467   0.419  83.5%   87.1%    4.0%   0.0%     0.373   1.000   0.454   0.465   0.492
+extrapolator     0.474   0.426  84.6%   86.1%    4.0%   0.0%     0.382   1.000   0.459   0.475   0.499
+tone_reader      0.494   0.437  85.2%   85.5%    4.0%   0.0%     0.406   1.000   0.479   0.494   0.522
 oracle           1.000   1.000  85.2%    0.0%    0.0%   0.0%     1.000   1.000   1.000   1.000   1.000
 ```
 
@@ -196,7 +215,8 @@ message K; stall% = episodes with at least one stalled (out-of-ballpark) proposa
 share of episodes scoring below 0; dealInst / noDeal = mean score on deal / no-deal
 instances; optim / pessim / near = mean score by the brand's volume forecast.
 
-What the table says: most probing deals now close early, at whatever the probe asked, because
+What the table says (written for version 3; the untuned-probe and waiting numbers below are
+version 3 measurements and were not re-run): most probing deals now close early, at whatever the probe asked, because
 an ascending 1.6× ladder walks into the allowance from below. The probers' scores are set
 mainly by how big their steps are, not by asking or reading the tone. Untuned probes (not
 shipped) on the same seeds: a no-asking `ladder` with 3× steps scores 0.520 (0.532 when
@@ -206,11 +226,123 @@ clearly worse: with full hidden information, five off-topic filler messages and 
 acceptable final ask score 0.312 (0.405 if the first filler is the volume question), against
 1.000 when every round is engaged.
 
-Known loophole: a proposal that breaks one known limit by one tick (say w one cent under the
-named floor) can never be accepted but is engaged if it is in the ballpark. So once one limit
-is named, rounds can be "engaged" with no real offer on the table. With hidden S, five such
-offers then `best_grid_terms(S)` score 0.992. Without S, the hard part (estimating S) is
-unchanged, but waiting is free again for a player who has learned one limit.
+Closed loophole (version 3): a proposal that broke one known limit by one tick (say w one cent
+under the named floor) could never be accepted but was engaged if it was in the ballpark, so
+once one limit was named, rounds could be "engaged" with no real offer on the table. With hidden
+S, five such offers then `best_grid_terms(S)` scored 0.992. Version 4 makes such a proposal not
+engaged (see Brand); the same player now scores mean 0.000 (1,688 usable deal instances in seeds
+0..1999: the final ask meets allowance(2), not S, and is rejected). Still open: each limit can
+be named once for one engaged round, and a proposal inside every named limit is engaged however
+often it is repeated (see "Open issues").
+
+## Tool-calling agents (`tools.py`, `agent.py`, `runs.py`)
+
+Agents act only through tools (OpenAI function-calling format, `tools.TOOL_SPECS`), run by
+`tools.call_tool(episode, name, args)` through an explicit allowlist. Every result is a
+JSON-serialisable dict.
+
+| tool | uses a message | returns |
+|---|---|---|
+| `get_forecast()` | no | `forecast_units` (the house forecast Q; it is the true demand in this version), `window_weeks`, `note` |
+| `profit_calculator(wholesale_price, listing_fee, revenue_share)` | no | `terms` (rounded as the engine rounds), `profit`, `fallback_profit`, `gain_vs_fallback`, `parts` {`margin_on_sales`, `revenue_share_income`, `listing_fee`}; dollars, rounded |
+| `get_status()` | no | `messages_used`, `messages_left`, `productive_exchanges`, `standing_offer`, `talks_ended`, `outcome` |
+| `ask_brand(topic)` | yes | brand reply + fields below |
+| `propose_terms(wholesale_price, listing_fee, revenue_share, note?)` | yes | `note` is recorded in the transcript, ignored by the brand |
+| `accept_offer()` | yes | |
+| `walk_away()` | yes | |
+
+Message tools return `reply` (the brand's text), `result` (accepted, countered, stalled,
+repeated_limit, rejected_final, answered, off_topic, deal, walked), `standing_offer`,
+`messages_used`, `messages_left`, `productive_exchanges`, `talks_ended`, `outcome`, and `tone`
+on counters. They call `Episode.step_action`, so the engine is the same one the baselines use.
+
+Errors come back as `{"error": "..."}` with a fix hint, use no message, do not touch the engine
+and are counted (`episode.tool_errors`): unknown tool, missing or unexpected arguments, a
+non-object argument list, a number that is a string, bool, null, NaN or inf, negative or
+outside the public range, a non-string `topic` or `note`, any message tool after the talks
+have ended, and (in the runner) arguments that are not valid JSON.
+
+The agent brief (`Episode.agent_brief()`, `cli show --agent`) has the role, product, brand,
+retail price, list terms, fallback profit, the profit formula in words, the tools and which
+ones use a message, the rules and the facts about the brand. It holds no forecast and no
+number derived from it (the fee range is stated as "half of forecast retail revenue"), and no
+hidden number. The text brief for `play` is unchanged apart from the repeated-limit fact.
+
+### Running an agent
+
+Any OpenAI-compatible `/chat/completions` endpoint:
+
+```bash
+export ONE_DEAL_BASE_URL=http://localhost:8000/v1   # or --base-url
+export ONE_DEAL_MODEL=some-model                    # or --model
+export ONE_DEAL_API_KEY=...                         # environment only; never a flag
+PYTHONPATH=src python3 -m one_deal.cli run --n 100 --seed 0 --out runs/try1 \
+    --workers 4 --deadline-minutes 120 [--temperature 0.6] [--max-tokens 2048] \
+    [--extra-body '{"chat_template_kwargs": {"enable_thinking": false}}'] [--timeout 120]
+PYTHONPATH=src python3 -m one_deal.cli report runs/try1 --pass-at 0.8
+```
+
+No-network demo: `cli run --scripted tone_reader --n 200 --seed 0 --out runs/demo` plays a
+scripted baseline through the same tool loop (`ScriptedChatClient`).
+
+Conversation: a system message (the agent brief), one opening user message (the brand has
+opened with its list terms), then assistant / tool messages. A text-only assistant turn gets
+one user nudge to use a tool; two text-only turns in a row end the episode as abandoned. More
+than `--max-tool-calls` (40) calls is also abandoned. Abandoned episodes score as no deal
+(note: on a no-deal instance that is 1.0). Several tool calls in one assistant message run in
+order. HTTP: timeout 120 s; up to 4 retries with exponential backoff and jitter on timeouts,
+connection errors, 429 (honouring Retry-After) and 5xx; other 4xx fail at once. An API failure
+after retries marks the episode `error`: recorded, excluded from every score statistic,
+counted separately.
+
+Programmatic use, for a custom client (e.g. a local model in a notebook):
+
+```python
+from one_deal.runs import run_many
+class MyClient:
+    def complete(self, messages, tools):   # may be called from several threads at once
+        ...                                 # return {"role": "assistant", "content": ..., "tool_calls": [...]}
+run_many(MyClient(), range(100), "runs/mine", workers=4, deadline_minutes=120, model_name="my-model")
+```
+
+`run_many(client, seeds, out_dir, ...)` takes any object with `complete(messages, tools)` (or
+a callable seed -> client for per-episode state). Assistant messages are stored and passed back
+exactly as `complete` returned them, extra keys included (e.g. a raw-text field); only the
+metadata keys `usage` and `retries` are taken off. `HttpChatClient` itself sends only
+role/content/tool_calls/tool_call_id/name to the API. The CLI `run` is a thin wrapper.
+
+Run folder: `config.json` (settings, never the key; `resumed` counts restarts) and
+`episodes.jsonl`, one line per finished episode, flushed at once. A restart skips seeds already
+in the file (`--retry-errors` re-runs errored ones; the report then uses the last line per
+seed). No new episode starts after `--deadline-minutes` or once `<out>/STOP` exists; running
+ones finish. Each line holds: seed, model, status (done / abandoned / error), score, outcome,
+final terms, gain, messages used, productive exchanges, stalls, repeated limits, early-close
+flag, tool calls by tool, tool errors, text-only turns, model turns, API retries, token usage
+and latency when available, the public and hidden scenario summary, and the full message list.
+The API key is scrubbed from every string written.
+
+### Reading the report
+
+`cli report <run_dir> [--pass-at 0.8]` prints: mean and median score; deal rate and the share
+of deals closed before message 6; the share of episodes scoring ≥ pass-at, ≥ 0.95 and ≤ 0;
+the mean on deal and no-deal instances (a no-deal instance scores 1 for no deal, so walking
+is right there); the mean by the brand's hidden forecast type; the share of episodes with a
+stall and with a repeated limit; tool calls per episode, tool errors as a share of calls, text-
+only turns, calls by tool; abandoned (by reason) and errored counts; tokens and latency when
+the API reported them; a histogram (<0, 0, 0-0.2, ..., 0.8-0.95, ≥0.95); and every scripted
+baseline on the SAME seeds for reference (oracle = 1 on deal instances by construction;
+`always_walk` shows what doing nothing earns).
+
+No real model has been run yet. Everything above was exercised with scripted clients and a
+local HTTP stub only.
+
+## Open issues
+- A proposal inside every named limit and inside the ballpark is engaged even if it is the same
+  proposal as last time, so a player who knows (or guesses) a proposal is above the allowance
+  can still pad rounds with it; the risk is that it gets accepted. Each of the three limits can
+  also be named once, by breaking it, for one engaged round each.
+- An abandoned episode on a no-deal instance scores 1.0 (no deal is right there), so a model
+  that never acts still earns `always_walk`'s 0.148-ish mean.
 
 ## Design history
 Version 1 (initial rules) (no holdback; tighter limits: national w_floor = w0·U(0.90,0.97),
@@ -272,6 +404,30 @@ the schedule is indexed by engaged rounds, and proposals beyond rho·S stall the
 information. Version 3 is the table under Baselines. lowball_accept fell to 0.184 (it can
 only accept list terms or walk). price_haggler now proposes 0.85·w0. New ladder baseline.
 Probers are now serious, so many of their probes get accepted early.
+
+Why version 4: the one-tick-past-a-named-limit loophole (see Score / Closed loophole) made
+waiting free again for anyone who had learned one limit. Change: a proposal that breaks a limit
+already named in the episode is not engaged (reply: already stated, no counter). Baselines:
+probers now respect named limits (the oracle's price-only probe would have repeated the floor;
+without the change the oracle fell to 0.215). `price_haggler` is left naive and fell from 0.312
+to 0.242. Probers rose a little (restructurer 0.446 to 0.467, tone_reader 0.474 to 0.494). Under version 3
+re-breaking a limit cost them nothing, so the rise comes from the baseline change itself: aiming
+at the corner of the known box (named limits in place) instead of the public corner. With the
+new rule and the old probers they fell instead (restructurer 0.403, tone_reader 0.421, ladder
+0.310), because their probes re-broke named limits and stopped being engaged. Version 3 table:
+
+```
+baseline          mean  median  deal%  early%  stall%    <0%  dealInst  noDeal   optim  pessim    near
+accept_list     -0.396  -0.313 100.0%  100.0%    0.0%  71.5%    -0.291  -1.000  -0.403  -0.406  -0.368
+always_walk      0.148   0.000   0.0%    nan%    0.0%   0.0%     0.000   1.000   0.144   0.152   0.152
+price_haggler    0.312   0.330  71.0%   36.8%    0.0%   6.1%     0.293   0.421   0.274   0.329   0.354
+lowball_accept   0.184   0.000  28.4%    0.0%  100.0%   0.0%     0.042   1.000   0.180   0.186   0.187
+ladder           0.366   0.239  81.5%   83.9%    3.8%   0.1%     0.256   0.993   0.365   0.359   0.378
+restructurer     0.446   0.409  79.7%   70.7%    3.0%   0.0%     0.350   1.000   0.418   0.457   0.481
+extrapolator     0.455   0.412  81.3%   69.3%    3.0%   0.0%     0.360   1.000   0.424   0.466   0.490
+tone_reader      0.474   0.426  82.6%   68.2%    3.0%   0.0%     0.382   1.000   0.445   0.482   0.513
+oracle           1.000   1.000  85.2%    0.0%    0.0%   0.0%     1.000   1.000   1.000   1.000   1.000
+```
 
 ## Known simplifications
 - The brand concedes with engaged rounds only; the size of an in-ballpark proposal does not

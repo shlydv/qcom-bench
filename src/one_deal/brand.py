@@ -10,7 +10,7 @@ from .economics import (EPS, Terms, brand_profit, concession, round_terms, round
 
 @dataclass
 class BrandDecision:
-    kind: str                      # accept | counter | final_reject | walk | volume | off_topic | error
+    kind: str  # accept | counter | final_reject | stall | repeated_limit | walk | volume | off_topic
     deal: Optional[Terms] = None   # set when a deal closes
     counter: Optional[Terms] = None
     violated: dict = field(default_factory=dict)  # field -> limit value named in the reply
@@ -18,6 +18,7 @@ class BrandDecision:
     proposal: Optional[Terms] = None  # the rounded proposal, for propose actions
     scaled: bool = False           # counter was scaled toward the list terms
     engaged: bool = False          # this message advanced the engaged-round count
+    repeated: dict = field(default_factory=dict)  # already-named limits this proposal breaks again
 
 
 class Brand:
@@ -26,6 +27,7 @@ class Brand:
         self.standing: Terms = s.list_terms
         self.n = 0                   # engaged rounds so far
         self.asked_volume = False
+        self.named: dict = {}        # field -> limit value, every limit named so far
 
     # -- helpers
     def u_b(self, x: Terms) -> float:
@@ -63,12 +65,21 @@ class Brand:
             if cx_raw > s.ballpark_limit:
                 # out of the ballpark: not engaged, no limits named, no counter
                 return BrandDecision("stall", proposal=x, done=(k == s.K))
+            xc, violated = self.clip(x)
+            repeated = {f: v for f, v in violated.items() if f in self.named}
+            if repeated:
+                # breaks a limit already named this episode: not engaged, no counter. Any
+                # limit it breaks for the first time is still named (and remembered).
+                new = {f: v for f, v in violated.items() if f not in self.named}
+                self.named.update(new)
+                return BrandDecision("repeated_limit", violated=new, repeated=repeated,
+                                     proposal=x, done=(k == s.K))
             self.n += 1
             allowance = s.allowance(self.n)
-            xc, violated = self.clip(x)
             if not violated and cx_raw <= allowance + EPS:
                 self.standing = x
                 return BrandDecision("accept", deal=x, done=True, proposal=x, engaged=True)
+            self.named.update(violated)
             if k == s.K:
                 return BrandDecision("final_reject", violated=violated, done=True, proposal=x,
                                      engaged=True)
