@@ -277,7 +277,7 @@ export ONE_DEAL_BASE_URL=http://localhost:8000/v1   # or --base-url
 export ONE_DEAL_MODEL=some-model                    # or --model
 export ONE_DEAL_API_KEY=...                         # environment only; never a flag
 PYTHONPATH=src python3 -m one_deal.cli run --n 100 --seed 0 --out runs/try1 \
-    --workers 4 --deadline-minutes 120 [--temperature 0.6] [--max-tokens 2048] \
+    --workers 4 --deadline-minutes 120 [--temperature 0.6] [--max-tokens 2048] [--no-pass-back] \
     [--extra-body '{"chat_template_kwargs": {"enable_thinking": false}}'] [--timeout 120]
 PYTHONPATH=src python3 -m one_deal.cli report runs/try1 --pass-at 0.8
 ```
@@ -311,8 +311,13 @@ run_many(MyClient(), range(100), "runs/mine", workers=4, deadline_minutes=120, m
 `run_many(client, seeds, out_dir, ...)` takes any object with `complete(messages, tools)` (or
 a callable seed -> client for per-episode state). Assistant messages are stored and passed back
 exactly as `complete` returned them, extra keys included (e.g. a raw-text field); only the
-metadata keys `usage` and `retries` are taken off. `HttpChatClient` itself sends only
-role/content/tool_calls/tool_call_id/name to the API. The CLI `run` is a thin wrapper.
+metadata keys `usage` and `retries` are taken off. `HttpChatClient` itself sends
+role/content/tool_calls/tool_call_id/name to the API, plus, on assistant messages, the keys in
+`passthrough_keys` when their value is a string (default `("reasoning_content",)`; CLI
+`--pass-back KEY`, repeatable, or `--no-pass-back`; recorded as `pass_back` in `config.json`).
+The stored history and transcript are the same either way. The CLI `run` is a thin wrapper;
+`--max-tokens` defaults to 2048, or 8192 when the base URL host is `api.deepseek.com`, and the
+effective value is printed at start.
 
 Run folder: `config.json` (settings, never the key; `resumed` counts restarts) and
 `episodes.jsonl`, one line per finished episode, flushed at once. A restart skips seeds already
@@ -322,6 +327,10 @@ ones finish. Each line holds: seed, model, status (done / abandoned / error), sc
 final terms, gain, messages used, productive exchanges, stalls, repeated limits, early-close
 flag, tool calls by tool, tool errors, text-only turns, model turns, API retries, token usage
 and latency when available, the public and hidden scenario summary, and the full message list.
+Token usage: `usage_calls` (each answered model call's `usage` exactly as the API returned it,
+or null), `usage_totals` (model calls, prompt, cache-hit and cache-miss prompt tokens,
+completion, reasoning tokens where `completion_tokens_details.reasoning_tokens` was reported;
+a call without a cache split counts all its prompt tokens as misses) and the older summed `usage`.
 The API key is scrubbed from every string written.
 
 ### Reading the report
@@ -331,13 +340,40 @@ of deals closed before message 6; the share of episodes scoring ≥ pass-at, ≥
 the mean on deal and no-deal instances (a no-deal instance scores 1 for an explicit walk_away,
 0 if abandoned); the mean by the brand's hidden forecast type; the share of episodes with a
 stall and with a repeated limit; tool calls per episode, tool errors as a share of calls, text-
-only turns, calls by tool; abandoned (by reason, and how many on no-deal instances) and errored counts; tokens and latency when
-the API reported them; a histogram (<0, 0, 0-0.2, ..., 0.8-0.95, ≥0.95); and every scripted
+only turns, calls by tool; abandoned (by reason, and how many on no-deal instances) and errored counts; token totals and
+means per episode (model calls, prompt, cache hit, cache miss, completion, reasoning) over every
+line in the file, errored and superseded ones included; with `--price-in-miss X --price-in-hit Y
+--price-out Z` ($ per 1M tokens, each optional) also total cost, mean cost per episode and the
+projection for 100 episodes (errored episodes' tokens count toward cost, never toward scores);
+latency when reported; a histogram (<0, 0, 0-0.2, ..., 0.8-0.95, ≥0.95); and every scripted
 baseline on the SAME seeds for reference (oracle = 1 on deal instances by construction;
 `always_walk` shows what doing nothing earns).
 
 No real model has been run yet. Everything above was exercised with scripted clients and a
 local HTTP stub only (see "Kaggle run" for the first real run).
+
+### Hosted model (DeepSeek example)
+
+```bash
+export ONE_DEAL_BASE_URL=https://api.deepseek.com
+export ONE_DEAL_MODEL=deepseek-flash              # or deepseek-v4-pro
+export ONE_DEAL_API_KEY=...                       # read from the environment only, never written
+# 5-episode pilot (max_tokens defaults to 8192 on this host; thinking tokens count toward it)
+PYTHONPATH=src python3 -m one_deal.cli run --n 5 --seed 0 --out runs/ds-pilot --workers 2
+# 100 episodes
+PYTHONPATH=src python3 -m one_deal.cli run --n 100 --seed 0 --out runs/ds-100 --workers 8 \
+    --deadline-minutes 120
+# report with prices ($ per 1M tokens: input cache miss, input cache hit, output)
+PYTHONPATH=src python3 -m one_deal.cli report runs/ds-100 --price-in-miss X --price-in-hit Y --price-out Z
+```
+
+Thinking mode is on by default there and, with tools in the request, every earlier assistant
+turn's `reasoning_content` must be sent back, which the default `--pass-back` does. Switch
+thinking with `--extra-body '{"thinking": {"type": "disabled"}}'` or set the effort with
+`--extra-body '{"reasoning_effort": "high"}'`. Read the cost line of the pilot report (its
+100-episode projection) before starting the full run. The key appears only in the
+`Authorization` header; `config.json` records just `api_key_set`, and the key is scrubbed from
+every string written or printed.
 
 ## Kaggle run (`kaggle/`)
 

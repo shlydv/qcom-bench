@@ -276,10 +276,13 @@ def test_http_normal_exchange(stub_factory):
     assert b["top_p"] == 0.9 and b["chat_template_kwargs"] == {"enable_thinking": False}
     assert [t["function"]["name"] for t in b["tools"]][0] == "get_forecast"
     assert [m["role"] for m in b["messages"]] == ["system", "user"]
-    # second request: assistant message sent back without non-wire keys; tool result present
+    # second request: assistant message sent back with wire keys + reasoning_content (default
+    # pass-back); tool result present
     sent = r1["body"]["messages"]
     assert [m["role"] for m in sent] == ["system", "user", "assistant", "tool"]
-    assert "reasoning_content" not in sent[2] and sent[2]["tool_calls"][0]["function"]["name"] == "get_forecast"
+    assert sent[2]["reasoning_content"] == "private chain"
+    assert set(sent[2]) == {"role", "content", "tool_calls", "reasoning_content"}
+    assert sent[2]["tool_calls"][0]["function"]["name"] == "get_forecast"
     assert json.loads(sent[3]["content"])["forecast_units"] == generate(5).Q
     # but the saved transcript keeps it
     assert rec["messages"][2]["reasoning_content"] == "private chain"

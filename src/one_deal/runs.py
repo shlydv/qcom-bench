@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from .agent import run_episode
+from .agent import add_usage, new_usage_totals, run_episode
 from .baselines import BASELINES
 from .env import Episode
 from .scenario import generate
@@ -194,7 +194,93 @@ def baseline_rows(seeds: list, pass_at: float) -> list:
     return rows
 
 
-def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True) -> str:
+def _rec_usage(r: dict) -> dict:
+    """Token totals of one episode record. Records written before usage_totals existed fall back
+    to the summed `usage` (no cache split: all prompt tokens counted as misses)."""
+    t = r.get("usage_totals")
+    if isinstance(t, dict):
+        return t
+    t = new_usage_totals()
+    u = r.get("usage")
+    calls = int(r.get("model_turns") or 0)
+    if isinstance(u, dict):
+        add_usage(t, {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens")})
+        t["model_calls"] = t["calls_with_usage"] = t["calls_without_cache_split"] = max(calls, 1)
+    else:
+        t["model_calls"] = calls
+    return t
+
+
+def token_lines(recs: list, price_in_miss: Optional[float] = None, price_in_hit: Optional[float] = None,
+                price_out: Optional[float] = None, n_errored: int = 0, n_superseded: int = 0) -> list:
+    """Token totals and means over every episode line in the file (errored and superseded lines
+    included: their tokens were spent), and cost when any price ($ per 1M tokens) is given."""
+    keys = ("model_calls", "prompt_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
+            "completion_tokens", "reasoning_tokens", "calls_with_usage", "calls_without_cache_split",
+            "calls_with_reasoning_tokens")
+    tot = {k: 0 for k in keys}
+    for r in recs:
+        u = _rec_usage(r)
+        for k in keys:
+            tot[k] += int(u.get(k) or 0)
+    n = len(recs)
+    calls = tot["model_calls"]
+    has_reason = tot["calls_with_reasoning_tokens"] > 0
+    L = [f"tokens over all {n} episode lines in the file ({n_errored} errored, {n_superseded} superseded "
+         f"by a rerun; all included, their tokens were spent); usage reported on "
+         f"{tot['calls_with_usage']} of {calls} model calls"]
+    cols = [("model calls", "model_calls"), ("prompt", "prompt_tokens"), ("cache hit", "prompt_cache_hit_tokens"),
+            ("cache miss", "prompt_cache_miss_tokens"), ("completion", "completion_tokens")]
+    tot_txt = "  ".join(f"{lab} {tot[k]:,}" for lab, k in cols)
+    mean_txt = "  ".join(f"{lab} {tot[k] / n:,.1f}" for lab, k in cols) if n else "n/a"
+    reason_tot = f"{tot['reasoning_tokens']:,}" if has_reason else "not reported"
+    reason_mean = f"{tot['reasoning_tokens'] / n:,.1f}" if has_reason and n else "not reported"
+    L.append(f"  total:            {tot_txt}  reasoning {reason_tot}")
+    L.append(f"  mean per episode: {mean_txt}  reasoning {reason_mean}")
+    if has_reason:
+        L.append(f"  reasoning tokens reported on {tot['calls_with_reasoning_tokens']} calls; they are part of "
+                 "completion tokens, not extra")
+    if tot["calls_without_cache_split"]:
+        L.append(f"  {tot['calls_without_cache_split']} of {tot['calls_with_usage']} calls with usage did not "
+                 "report cache hits/misses: all their prompt tokens are counted as cache misses")
+    if tot["calls_with_usage"] < calls:
+        L.append(f"  {calls - tot['calls_with_usage']} model calls reported no usage: their tokens are missing "
+                 "from every number here")
+    if price_in_miss is None and price_in_hit is None and price_out is None:
+        L.append("cost: no prices given (report --price-in-miss X --price-in-hit Y --price-out Z, $ per 1M tokens)")
+        return L
+    notes = []
+    p_miss = price_in_miss
+    if p_miss is None:
+        p_miss = 0.0
+        notes.append("input-miss price not given: counted as $0")
+    p_hit = price_in_hit
+    if p_hit is None:
+        p_hit = p_miss
+        notes.append(f"input-hit price not given: hits priced at the miss price ${p_miss:g}")
+    p_out = price_out
+    if p_out is None:
+        p_out = 0.0
+        notes.append("output price not given: counted as $0")
+    c_miss = tot["prompt_cache_miss_tokens"] * p_miss / 1e6
+    c_hit = tot["prompt_cache_hit_tokens"] * p_hit / 1e6
+    c_out = tot["completion_tokens"] * p_out / 1e6
+    total = c_miss + c_hit + c_out
+    per = total / n if n else float("nan")
+    L.append(f"cost at ${p_miss:g} / 1M input cache-miss, ${p_hit:g} / 1M input cache-hit, ${p_out:g} / 1M output "
+             "tokens (completion tokens, reasoning included):")
+    L.append(f"  total ${total:,.4f} (input miss ${c_miss:,.4f}, input hit ${c_hit:,.4f}, output ${c_out:,.4f})   "
+             f"mean per episode ${per:,.4f}   projected for 100 episodes ${100 * per:,.2f}")
+    L.append("  errored episodes' tokens count toward cost but not toward any score statistic")
+    for x in notes:
+        L.append("  " + x)
+    return L
+
+
+def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
+           price_in_miss: Optional[float] = None, price_in_hit: Optional[float] = None,
+           price_out: Optional[float] = None) -> str:
+    """Prices are $ per 1M tokens; cost lines appear when any is given."""
     run_dir = Path(run_dir)
     recs = load_records(run_dir)
     if not recs:
@@ -205,13 +291,15 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True) -> 
     errs = [r for r in allr if r.get("status") == "error"]
     ok = [r for r in allr if r.get("status") != "error"]
     models = sorted({str(r.get("model")) for r in allr})
+    tok = token_lines(recs, price_in_miss, price_in_hit, price_out,
+                      n_errored=sum(r.get("status") == "error" for r in recs), n_superseded=dup)
     L = []
     L.append(f"run: {run_dir}   model: {', '.join(models)}")
     L.append(f"episodes: {len(allr)} seeds ({len(ok)} scored, {len(errs)} errored and excluded from "
              f"every score statistic{f'; {dup} superseded lines ignored' if dup else ''})")
     if not ok:
         L.append("no scored episodes")
-        return "\n".join(L)
+        return "\n".join(L + tok)
     sc = [r["score"] for r in ok]
     n = len(sc)
     best = lambda r: r["scenario"]["hidden"]["best_gain"]
@@ -252,10 +340,7 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True) -> 
     if errs:
         first = errs[0].get("error") or ""
         L.append(f"  first error (seed {errs[0]['seed']}): {first[:160]}")
-    us = [r["usage"] for r in ok if r.get("usage")]
-    if us:
-        L.append(f"tokens per episode: prompt {_mean([u['prompt_tokens'] for u in us]):,.0f}  "
-                 f"completion {_mean([u['completion_tokens'] for u in us]):,.0f}  (n={len(us)})")
+    L.extend(tok)
     lat = [x for r in ok for x in (r.get("latency_s") or {}).get("model_calls", [])]
     if lat:
         L.append(f"latency per model call: mean {_mean(lat):.3f}s  max {max(lat):.3f}s   "

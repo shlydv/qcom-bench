@@ -7,12 +7,22 @@ import json
 import os
 import statistics
 import sys
+from urllib.parse import urlparse
 
-from .agent import ENV_API_KEY, ENV_BASE_URL, ENV_MODEL, HttpChatClient, ScriptedChatClient
+from .agent import DEFAULT_PASSTHROUGH, ENV_API_KEY, ENV_BASE_URL, ENV_MODEL, HttpChatClient, ScriptedChatClient
 from .baselines import BASELINES
 from .env import Episode
 from .runs import report, run_many
 from .scenario import generate
+
+DEFAULT_MAX_TOKENS = 2048
+# DeepSeek counts thinking tokens toward max_tokens, so its default is larger
+HOST_MAX_TOKENS = {"api.deepseek.com": 8192}
+
+
+def default_max_tokens(base_url) -> int:
+    host = (urlparse(base_url or "").hostname or "").lower()
+    return HOST_MAX_TOKENS.get(host, DEFAULT_MAX_TOKENS)
 
 
 def run_baselines(n: int, seed: int):
@@ -115,7 +125,13 @@ def main(argv=None):
     r.add_argument("--deadline-minutes", type=float, default=120.0)
     r.add_argument("--timeout", type=float, default=120.0, help="seconds per HTTP request")
     r.add_argument("--temperature", type=float, default=None)
-    r.add_argument("--max-tokens", type=int, default=2048)
+    r.add_argument("--max-tokens", type=int, default=None,
+                   help=f"default {DEFAULT_MAX_TOKENS}; 8192 when the base URL host is api.deepseek.com")
+    pb = r.add_mutually_exclusive_group()
+    pb.add_argument("--pass-back", action="append", default=None, metavar="KEY",
+                    help="assistant-message key sent back to the API on later requests (repeatable; "
+                         f"default {', '.join(DEFAULT_PASSTHROUGH)})")
+    pb.add_argument("--no-pass-back", action="store_true", help="send no extra assistant keys back")
     r.add_argument("--extra-body", default=None, help="JSON object merged into every request body")
     r.add_argument("--max-tool-calls", type=int, default=40)
     r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
@@ -123,6 +139,9 @@ def main(argv=None):
     rp.add_argument("run_dir")
     rp.add_argument("--pass-at", type=float, default=0.8)
     rp.add_argument("--no-baselines", action="store_true")
+    rp.add_argument("--price-in-miss", type=float, default=None, help="$ per 1M input tokens, cache miss")
+    rp.add_argument("--price-in-hit", type=float, default=None, help="$ per 1M input tokens, cache hit")
+    rp.add_argument("--price-out", type=float, default=None, help="$ per 1M output (completion) tokens")
     a = ap.parse_args(argv)
     if a.cmd == "baselines":
         rows, n_nodeal, counts = run_baselines(a.n, a.seed)
@@ -132,7 +151,8 @@ def main(argv=None):
     elif a.cmd == "run":
         return cmd_run(a)
     elif a.cmd == "report":
-        print(report(a.run_dir, pass_at=a.pass_at, with_baselines=not a.no_baselines))
+        print(report(a.run_dir, pass_at=a.pass_at, with_baselines=not a.no_baselines,
+                     price_in_miss=a.price_in_miss, price_in_hit=a.price_in_hit, price_out=a.price_out))
     else:
         ep = Episode(a.seed)
         print(ep.agent_brief() if a.agent else ep.brief())
@@ -160,15 +180,20 @@ def cmd_run(a) -> int:
             if not isinstance(extra, dict):
                 print("--extra-body must be a JSON object", file=sys.stderr)
                 return 2
+        max_tokens = a.max_tokens if a.max_tokens is not None else default_max_tokens(base_url)
+        pass_back = [] if a.no_pass_back else list(a.pass_back or DEFAULT_PASSTHROUGH)
         try:
             client = HttpChatClient(base_url, name, secret, timeout=a.timeout, temperature=a.temperature,
-                                    max_tokens=a.max_tokens, extra_body=extra)
+                                    max_tokens=max_tokens, extra_body=extra, passthrough_keys=pass_back)
         except ValueError as e:
             print(str(e), file=sys.stderr)
             return 2
+        print(f"max_tokens: {max_tokens} ({'flag' if a.max_tokens is not None else 'default for this host'})   "
+              f"pass back on assistant turns: {', '.join(pass_back) or 'none'}")
         cfg = {"model": name, "scripted": None, "base_url": base_url, "timeout": a.timeout,
-               "temperature": a.temperature, "max_tokens": a.max_tokens, "extra_body": extra,
-               "api_key_set": secret is not None}
+               "temperature": a.temperature, "max_tokens": max_tokens,
+               "max_tokens_source": "flag" if a.max_tokens is not None else "default",
+               "extra_body": extra, "pass_back": pass_back, "api_key_set": secret is not None}
     res = run_many(client, seeds, a.out, workers=a.workers, deadline_minutes=a.deadline_minutes,
                    model_name=name, config=cfg, retry_errors=a.retry_errors,
                    max_tool_calls=a.max_tool_calls, secret=secret)
