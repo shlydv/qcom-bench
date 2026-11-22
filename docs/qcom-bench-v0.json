@@ -1,13 +1,13 @@
 {
   "title": "QCom-Bench",
-  "subtitle": "One-deal negotiation · score vs cost",
-  "x_label": "Cost per 100 cases, USD (log scale)",
+  "subtitle": "One-deal negotiation. Higher is better, left is cheaper.",
+  "x_label": "Cost per 100 cases (USD, log scale)",
   "y_label": "Score (1.0 = best possible deal)",
   "footnote": "Cost at list prices; Qwen is a rented-T4 equivalent. Sonnet: 30 cases, Qwen3-4B: 42.",
   "families": {
-    "Qwen": "#9085e9",
-    "Claude": "#d95926",
-    "DeepSeek": "#3987e5"
+    "Qwen": "#6250d6",
+    "Claude": "#eb6834",
+    "DeepSeek": "#2a78d6"
   },
   "points": [
     {
@@ -18,7 +18,7 @@
       "cases": 99,
       "cost_basis": "0.80 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs",
       "label_side": "right",
-      "label_dy": -10
+      "label_dy": -9
     },
     {
       "label": "Qwen3-4B",
@@ -28,7 +28,7 @@
       "cases": 42,
       "cost_basis": "3.00 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs",
       "label_side": "right",
-      "label_dy": 9
+      "label_dy": 8
     },
     {
       "label": "Claude Haiku 5.5",
@@ -57,6 +57,5 @@
       "cost_basis": "measured API usage at DeepSeek's off-peak list prices",
       "label_side": "right"
     }
-  ],
-  "tag": "v0"
+  ]
 }
