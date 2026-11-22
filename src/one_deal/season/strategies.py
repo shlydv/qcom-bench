@@ -28,7 +28,7 @@ from .baselines import (ACCEPT, ASK_VOLUME, NO_RENEW, accept_renewals, ask_level
                         res_named)
 from .brand import STerms
 from .env import SeasonEpisode
-from .scenario import CYCLE, K_REVIEW, SLOTS, SEARCH_PER_UNIT
+from .scenario import CYCLE, K_REVIEW, REGIME_MEMORY, SLOTS, SEARCH_PER_UNIT, generate
 
 STOCKOUT_BUMP = 1.25
 COVER = 1.05
@@ -479,8 +479,82 @@ class TrialAndCut(Style):
                            forecast=lambda pid: belief(ep, self.rd, pid, ep.t, True))
 
 
+# ---------------------------------------------------------------- reading last season's history
+def history_estimates(history: dict) -> dict:
+    """Three estimates from the public category history, each on a 0..1-ish scale:
+      memory   share of the maximum outcome rank over the 8 renewal records (pushed brands: same terms 0,
+               reopened part way 1, near list terms 2; generous: no more flexible 0, somewhat 1, much 2);
+      hit      share of last season's launches that were hits;
+      signal   minus the spread (population sd) of log(sales / search-implied units) over last season's
+               launches, where search-implied units = median of the last 3 pre-launch searches /
+               SEARCH_PER_UNIT: if search tracks sales the ratio is stable (0 = perfectly reliable;
+               scale free, so category size cancels). Chosen on 400 tuning-range scenarios as the
+               statistic that tracks signal_sigma best (correlation 0.69; rank correlations of level and
+               slope with sales: 0.41; MAD of the log ratio: 0.50)."""
+    from .scenario import HIST_GENEROUS_WORDS, HIST_PUSHED_WORDS
+    ords = []
+    for r in history["renewals"]:
+        words = HIST_PUSHED_WORDS if r["treatment"] == "pushed hard" else HIST_GENEROUS_WORDS
+        ords.append(words.index(r["outcome"]))
+    L = history["launches"]
+    lr = []
+    for h in L:
+        ser = sorted(max(1, v) for v in h["pre_launch_searches"][-3:])
+        lr.append(math.log(max(1, h["mean_units_per_period"]) / (ser[1] / SEARCH_PER_UNIT)))
+    mu = sum(lr) / len(lr)
+    sd = math.sqrt(sum((x - mu) ** 2 for x in lr) / len(lr))
+    return {"memory": sum(ords) / (2.0 * len(ords)),
+            "hit": sum(h["outcome"] == "hit" for h in L) / len(L),
+            "signal": -sd}
+
+
 STYLES = {"squeezer": Squeezer, "relationship": Relationship, "early_bettor": EarlyBettor,
           "trial_and_cut": TrialAndCut}
+
+
+# ---------------------------------------------------------------- the regime reader
+# Chooser rule on the three estimates (memory m, hit rate h, signal reliability q), fitted on tuning seeds
+# 10000..10199 at planner budget 700 by scripts/season_reader_fit.py (decile grids, exhaustive over the
+# styles of the three leaves):
+#     if h >= t_hit and q >= t_sig: style A  elif m >= t_mem: style B  else: style C
+READER_RULE = {"t_hit": 0.375, "t_sig": -0.3128, "t_mem": 0.625,
+               "A": "early_bettor", "B": "relationship", "C": "squeezer"}
+# same form, fitted the same way, on the TRUE regime (m = memory_strength / 2, h = hit_share,
+# q = -signal_sigma); the fit left the signal threshold open
+ORACLE_RULE = {"t_hit": 0.4057, "t_sig": -math.inf, "t_mem": 0.5412,
+               "A": "early_bettor", "B": "relationship", "C": "squeezer"}
+
+
+def choose_style(est: dict, rule: dict) -> str:
+    if est["hit"] >= rule["t_hit"] and est["signal"] >= rule["t_sig"]:
+        return rule["A"]
+    return rule["B"] if est["memory"] >= rule["t_mem"] else rule["C"]
+
+
+def regime_reader_pick(history: dict) -> str:
+    return choose_style(history_estimates(history), READER_RULE)
+
+
+def regime_oracle_pick(sc) -> str:
+    return choose_style({"memory": sc.memory_strength / REGIME_MEMORY[1], "hit": sc.hit_share,
+                         "signal": -sc.signal_sigma}, ORACLE_RULE)
+
+
+def make_reader(kind: str):
+    """kind: 'own' reads this scenario's public history; 'shuffled' reads the history of scenario
+    seed + 1 (wrong history, same kind of information); 'oracle' reads the true regime (not a legal
+    player: an upper bound on what the clues could give)."""
+    def player(ep: SeasonEpisode) -> SeasonEpisode:
+        if kind == "own":
+            style = regime_reader_pick(ep.history())
+        elif kind == "shuffled":
+            style = regime_reader_pick(generate(ep.s.seed + 1).history)
+        else:
+            style = regime_oracle_pick(ep.s)
+        return make_player(style)(ep)
+    player.__name__ = {"own": "regime_reader", "shuffled": "regime_reader_shuffled",
+                       "oracle": "regime_oracle_chooser"}[kind]
+    return player
 
 
 def make_player(style: str, shuffle: bool = False, naive: bool = False):

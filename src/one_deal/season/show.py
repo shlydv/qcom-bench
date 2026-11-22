@@ -28,6 +28,15 @@ def show_season(seed: int, player: str = "simple_haggler", out=print) -> SeasonE
         f"{_money(s.zero_point)}")
     out(f"festival period {s.festival_period}; last year's uplift: "
         + ", ".join(f"{k} {v:.2f}" for k, v in pub["last_year_festival_uplift"].items()))
+    out("CATEGORY HISTORY (last season, public)")
+    out(f"  {'segment':<20}{'forecast low/mid/high':>24}  pre-launch searches (6 periods)      units/period  outcome")
+    for h in pub["history"]["launches"]:
+        hf = h["house_forecast"]
+        out(f"  {h['segment']:<20}{hf['low']:>8,}/{hf['mid']:,}/{hf['high']:,}".ljust(46)
+            + "  " + " ".join(f"{v:,}" for v in h["pre_launch_searches"]).ljust(36)
+            + f"{h['mean_units_per_period']:>9,}  {h['outcome']}")
+    for r in pub["history"]["renewals"]:
+        out(f"  {r['brand_type']} brand, {r['treatment']}: {r['outcome']}")
     out("PUBLIC")
     out(f"  {'id':<4}{'product':<34}{'segment':<20}{'status':<12}{'brand':<11}{'price':>7}{'list w':>8}"
         f"{'low':>8}{'mid':>8}{'high':>8}  pre-season searches t=-5..0")

@@ -1191,6 +1191,51 @@ scores 0.124 across scenarios, 0.128 pooled.
 - Designed in before the hunt: brand memory reads demand, not sales (no faked flops), invalid actions are
   free and inert, no re-signing in the review of a drop, accepts free but bounded by the 5 slots.
 
+### Category history and the regime reader (`season/scenario.py`, `season/strategies.py`)
+Each scenario carries a public record of "last season in this category", drawn from its own stream
+`random.Random(f"season-history:{seed}")` (no existing number moves; a test pins a sha256 of every
+pre-existing field for seeds 0..199). It is in `public()["history"]`, `SeasonEpisode.history()` and
+`season-show`; the three regime values themselves are never printed or exposed (tested).
+- `launches` (8, `N_HIST_LAUNCHES`): true samples of the current launch process with this scenario's
+  hit_share and signal_sigma (prior appeal, type, multiplier, trend, house low/mid/high, search/buy ratio,
+  hidden search drift, blip, 6 noisy pre-launch searches). Shown: segment, house forecast, the 6 searches,
+  mean units per period over the first cycle (standalone, demand noise) and the outcome hit / ok / flop.
+- `renewals` (8, `N_HIST_RENEWALS`): 4 pushed hard (old-deal surplus share U(0.10, 0.80)) and 4 left a
+  generous deal (U(0.80, 1.00)); goodwill moved by the engine's own `BrandMemory.bump` (GW_STEP, under
+  GW_SQUEEZED / over GW_SURPLUS_GOOD) with memory_strength, then `reopen_share` (pushed) or GW_ROOM x G
+  (generous). Pushed: reopen share < 0.15 "renewed on the same terms", < 0.75 "reopened part of the way
+  back to list terms", else "came back at or near list terms" (`HIST_PUSHED_EDGES`). Generous: room gain
+  < 0.05 "no more flexible than before", < 0.30 "somewhat more room", else "much more room"
+  (`HIST_GENEROUS_EDGES`). Brand type is drawn independently of the outcome (flavour only).
+- `regime_reader` estimates memory (renewal outcome ranks / 16), hit rate (hits / 8) and signal
+  reliability (minus the sd of log(sales / (median of the last 3 searches / 4)) over the 8 launches), then
+  plays one existing style by `READER_RULE` fitted on seeds 10000..10199 (planner budget 700):
+  hit >= 0.375 and reliability >= -0.313 -> early_bettor; else memory >= 0.625 -> relationship; else
+  squeezer. `regime_reader_shuffled` reads the history of seed + 1; `regime_oracle_chooser` uses the same
+  rule form fitted on the true regime (not a legal player). `scripts/season_balance.py` prints the table
+  (`--readers` prints only it; `--budget` sets the planner budget).
+
+Measured (seeds 0..999 at budget 2,500 / seeds 5000..5299; neither used for fitting):
+
+```
+player                    0..999    5000..5299
+squeezer (best fixed)      0.468     0.481
+relationship               0.445     0.465
+early_bettor               0.424     0.432
+regime_reader              0.466     0.481
+regime_reader_shuffled     0.454     0.468
+regime_oracle_chooser      0.465     0.483
+hindsight_best_of_three    0.503     0.520
+```
+The reader is level with the best fixed style, not above it. Even the oracle chooser is not: the regime
+decides almost nothing about which of the three wins. Squeezer is best of three in 42% of seeds,
+relationship 25%, early_bettor 33%, and the winner is the same after redrawing the demand noise in 78%
+of seeds, so it is a property of the scenario, but not of the regime: relationship minus squeezer
+correlates 0.43 with memory_strength, yet relationship only catches up above memory 1.0 (gap -0.04 at
+memory < 0.5, ~0 above 1.0); early_bettor minus squeezer correlates 0.26 with how many launches
+early_bettor happened to list. The shuffled reader costs 0.012-0.014 only because the squeezer, the usual
+pick, is displaced by a wrong pick.
+
 ### Known weaknesses
 - `trial_and_cut` is 0.09-0.13 below the other styles in every regime (target not met, see above); the
   four are balanced against each other only for three styles.
@@ -1199,6 +1244,9 @@ scores 0.124 across scenarios, 0.128 pooled.
   their ceiling (REOPEN_CAP 1.00, GW_ROOM 1.00): a squeezed brand reopens fully to list terms and a cold
   one (G = -1) gives no room. The message pool is 18, half the build-1 value.
 - Per-seed scores are spread (sd 0.12 across scenarios); the noise sd is 0.04.
+- Reading the history is worth nothing yet: reader +0.000/-0.002 vs the best fixed style (target +0.03), oracle
+  chooser +0.001/-0.003, hindsight best of three only +0.035/+0.039. The three styles are too close in
+  every regime for a chooser to gain; the regime does not decide the winner (see above).
 - The planner is a local optimum (see above) and `list_terms_top5` now scores 0.13.
 - Scenarios are tuned on 200 seeds (10000..10199) with a planner budget of 700 replays; reported on
   2,500. The regime ranges and the four players' parameters were set by hand and by that coordinate search,

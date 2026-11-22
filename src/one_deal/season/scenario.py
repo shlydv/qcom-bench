@@ -11,6 +11,7 @@ environment" lists them in one table).
 
 from __future__ import annotations
 
+import copy
 import math
 import random
 from dataclasses import dataclass, field, replace
@@ -63,6 +64,22 @@ REGIME_HIT_SHARE = (0.05, 0.45)     # share of launches that are hits (ok stays 
 REGIME_SIGNAL_SIGMA = (0.08, 0.60)  # sigma of a launch's hidden search/buy ratio: how noisy its signal is
 SEARCH_TREND_NOISE = 0.25           # a launch's search series also drifts off its appeal trend by
                                     # N(0, SEARCH_TREND_NOISE x signal_sigma) per period, hidden
+
+# ---------------------------------------------------------------- category history (public)
+# "Last season in this category": launches and brand renewals drawn from this scenario's own regime
+# (its own stream random.Random(f"season-history:{seed}"), so no other number of a seed moves).
+N_HIST_LAUNCHES = 8
+N_HIST_RENEWALS = 8                 # half pushed hard, half left a generous deal
+HIST_PUSHED_SURPLUS = (0.10, 0.80)  # surplus share the old deal left a pushed brand (engine: <= 0.70 squeezes)
+HIST_GENEROUS_SURPLUS = (0.80, 1.00)  # ... a brand left a generous deal (engine: >= 0.90 warms)
+# bin edges of the coarse outcome shown to the player
+HIST_PUSHED_EDGES = (0.15, 0.75)    # share of the way back to list terms: < first "same terms", < second
+                                    # "reopened part of the way", else "at or near list terms"
+HIST_GENEROUS_EDGES = (0.05, 0.30)  # extra room multiplier (GW_ROOM x goodwill): < first "no more flexible",
+                                    # < second "somewhat more room", else "much more room"
+HIST_PUSHED_WORDS = ("renewed on the same terms", "reopened part of the way back to list terms",
+                     "came back at or near list terms")
+HIST_GENEROUS_WORDS = ("no more flexible than before", "somewhat more room", "much more room")
 
 # ---------------------------------------------------------------- search data
 SEARCH_PER_UNIT = 4.0             # public: searches per unit of standalone demand (on average)
@@ -197,6 +214,8 @@ class SeasonScenario:
     hit_share: float            # hidden regime: share of launches that are hits
     signal_sigma: float         # hidden regime: sigma of a launch's search/buy ratio
     demand_noise: tuple         # [i][t-1], t = 1..PERIODS, mean-one lognormal
+    history: dict = field(compare=False, repr=False)  # public: last season's launches and renewals (a pure
+                                # function of the seed, so left out of equality and the hash)
     search_product: tuple       # [i][j], j = 0..PRESEASON+PERIODS-1 (t = -5..6), counts
     search_segment: tuple       # [g][j]
     blips: tuple                # (pid, t) of each pre-season blip
@@ -302,6 +321,7 @@ class SeasonScenario:
             "last_year_festival_uplift": dict(zip(self.segment_names, self.last_year_uplift)),
             "holding_rate": HOLDING_RATE, "liquidation_rate": LIQUIDATION,
             "search_per_unit": SEARCH_PER_UNIT,
+            "history": copy.deepcopy(self.history),
         }
 
     def product_public(self, pid: str) -> dict:
@@ -346,6 +366,79 @@ def _thresholds(beta: float, jitter) -> tuple:
 
 def _floor05(x: float) -> float:
     return math.floor(x * 20 + 1e-7) / 20
+
+
+def _history_launches(hrng, seg_names, seg_base, seg_trend, festival_uplift, festival_period, hit_share, signal_sigma):
+    """Last season's launches, drawn like the current ones (same formulas and constants) with this
+    scenario's hit_share and signal_sigma. Standalone, in a segment of this category."""
+    kinds, weights = zip(*(("flop", 0.75 - hit_share), ("ok", 0.25), ("hit", hit_share)))
+    ts = list(range(1 - PRESEASON, 1))
+    out = []
+    for _ in range(N_HIST_LAUNCHES):
+        g = hrng.randrange(len(seg_base))
+        prior = _loguniform(hrng, *LAUNCH_APPEAL)
+        kind = hrng.choices(kinds, weights=weights)[0]
+        mult = hrng.uniform(*LAUNCH_MULT[kind])
+        appeal = prior * mult
+        trend = hrng.uniform(*LAUNCH_TREND[kind])
+        a_house = prior * math.exp(LAUNCH_SIGNAL_WEIGHT * math.log(mult) + hrng.gauss(0.0, LAUNCH_SIGNAL_SIGMA))
+        mid = seg_base[g] * a_house / (1.0 + a_house)
+        ratio = math.exp(hrng.gauss(0.0, signal_sigma))
+        drift = hrng.gauss(0.0, SEARCH_TREND_NOISE * signal_sigma)
+
+        def D(t):
+            return seg_base[g] * (1.0 + seg_trend[g]) ** (t - 1)
+
+        def a_at(t):
+            return appeal * (1.0 + trend) ** (t - 1)
+
+        blip_t = hrng.choice(ts) if hrng.random() < BLIP_PROB else None
+        blip_m = hrng.uniform(*BLIP) if blip_t is not None else 1.0
+        row = []
+        for t in ts:
+            a = a_at(t)
+            v = SEARCH_PER_UNIT * ratio * D(t) * a / (1.0 + a) * _mean_one(hrng, SEARCH_SIGMA)
+            v *= (1.0 + drift) ** (t - 1)
+            if t == blip_t:
+                v *= blip_m
+            row.append(int(round(v)))
+        sold = []
+        for t in range(1, CYCLE + 1):
+            a = a_at(t)
+            sold.append(D(t) * a / (1.0 + a) * _mean_one(hrng, DEMAND_SIGMA))
+        out.append({"segment": seg_names[g], "house_forecast": {"low": _round10(LAUNCH_BAND[0] * mid),
+                                                     "mid": _round10(mid),
+                                                     "high": _round10(LAUNCH_BAND[1] * mid)},
+                    "pre_launch_searches": row,
+                    "mean_units_per_period": int(round(sum(sold) / len(sold))),
+                    "outcome": kind})
+    return out
+
+
+def _history_renewals(hrng, memory_strength):
+    """Last season's brands: half the retailer pushed hard, half left a generous deal. Each record is
+    produced with brand.py's own memory functions under this scenario's memory_strength; the player
+    sees only a coarse outcome."""
+    from .brand import GW_ROOM, GW_STEP, GW_SQUEEZED, GW_SURPLUS_GOOD, BrandMemory, reopen_share
+    recs = []
+    for pushed in [True] * (N_HIST_RENEWALS // 2) + [False] * (N_HIST_RENEWALS // 2):
+        mem = BrandMemory(qb=1.0, strength=memory_strength)
+        s = hrng.uniform(*(HIST_PUSHED_SURPLUS if pushed else HIST_GENEROUS_SURPLUS))
+        if s <= GW_SQUEEZED:
+            mem.bump(1, "squeezed", -GW_STEP)
+        elif s >= GW_SURPLUS_GOOD:
+            mem.bump(1, "generous", GW_STEP)
+        if pushed:
+            v = reopen_share(s, mem.G, memory_strength)       # share of the way back to list terms
+            edges, words = HIST_PUSHED_EDGES, HIST_PUSHED_WORDS
+        else:
+            v = GW_ROOM * mem.G                               # extra room multiplier (1 + v)
+            edges, words = HIST_GENEROUS_EDGES, HIST_GENEROUS_WORDS
+        word = words[0] if v < edges[0] else words[1] if v < edges[1] else words[2]
+        recs.append({"brand_type": hrng.choice(sorted(ARCHETYPES)),
+                     "treatment": "pushed hard" if pushed else "left a generous deal", "outcome": word})
+    hrng.shuffle(recs)
+    return recs
 
 
 def generate(seed: int) -> SeasonScenario:
@@ -466,11 +559,15 @@ def generate(seed: int) -> SeasonScenario:
     margin = rng.uniform(*FILLER_MARGIN)
     filler_price = round(FILLER_PRICE * P, 2)
     filler_units = int(round(filler_profit / margin / filler_price))
+    hrng = random.Random(f"season-history:{seed}")
+    history = {"launches": _history_launches(hrng, seg_names, seg_base, seg_trend, festival_uplift,
+                                             festival_period, hit_share, signal_sigma),
+               "renewals": _history_renewals(hrng, memory_strength)}
     return SeasonScenario(
         seed=seed, category=category, price_level=P, volume_level=V, product_ids=pids,
         products=products, segment_names=seg_names, seg_base=seg_base, seg_trend=seg_trend,
         festival_period=festival_period, festival_uplift=festival_uplift, last_year_uplift=last_year,
         memory_strength=memory_strength, hit_share=hit_share, signal_sigma=signal_sigma,
-        demand_noise=demand_noise, search_product=tuple(search_p), search_segment=search_g,
+        demand_noise=demand_noise, history=history, search_product=tuple(search_p), search_segment=search_g,
         blips=tuple(blips), filler_name=f"Store-brand {labels[0]}", filler_profit=filler_profit,
         filler_units=filler_units, filler_revenue=round(filler_units * filler_price, 2))

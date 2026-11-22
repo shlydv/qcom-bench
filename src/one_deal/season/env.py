@@ -10,6 +10,7 @@ change nothing, use no message, and are returned as an error result; nothing rai
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
@@ -452,6 +453,10 @@ class SeasonEpisode:
     def house_forecast(self, pid: str) -> dict:
         p = self.s.product(pid)
         return {"low": p.house_low, "mid": p.house_mid, "high": p.house_high}
+
+    def history(self) -> dict:
+        """Public: last season's launches and brand renewals in this category (see scenario.py)."""
+        return copy.deepcopy(self.s.history)
 
     def last_year_uplift(self) -> dict:
         return dict(zip(self.s.segment_names, self.s.last_year_uplift))

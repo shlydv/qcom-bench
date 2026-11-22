@@ -28,6 +28,59 @@ def _luck(args):
     return seed, k, all_players()[name](SeasonEpisode(sc)).result(planner_profit=pp)["score"]
 
 
+THREE = ("squeezer", "relationship", "early_bettor")
+READERS = ("regime_reader", "regime_reader_shuffled", "regime_oracle_chooser")
+
+
+def _reader_seed(args):
+    """Scores of the three fixed styles and the three regime players on one seed (the planner at `budget`),
+    plus the style each reader picked (read off the same rule the players use)."""
+    seed, budget = args
+    from one_deal.season.strategies import regime_oracle_pick, regime_reader_pick
+    sc = generate(seed)
+    pp = plan_season(sc, budget)[1]
+    pl = all_players()
+    out = {n: pl[n](SeasonEpisode(sc)).result(planner_profit=pp)["score"] for n in THREE + READERS}
+    out["pick"] = {"regime_reader": regime_reader_pick(sc.history),
+                   "regime_reader_shuffled": regime_reader_pick(generate(seed + 1).history),
+                   "regime_oracle_chooser": regime_oracle_pick(sc)}
+    return out
+
+
+def reader_report(n, seed, workers, budget):
+    """The regime-reading table: fixed styles, reader, shuffled reader, oracle chooser, hindsight best of
+    three; how often each reader picks each style and how often that pick was the seed's best of three."""
+    jobs = [(seed + i, budget) for i in range(n)]
+    with Pool(max(1, workers)) as pool:
+        rows = pool.map(_reader_seed, jobs, chunksize=2)
+    mean = {k: st.mean(r[k] for r in rows) for k in THREE + READERS}
+    hind = [max(r[k] for k in THREE) for r in rows]
+    best = max(THREE, key=lambda k: mean[k])
+    print(f"\nREGIME READING (seeds {seed}..{seed + n - 1}, planner budget {budget})")
+    for k in THREE:
+        print(f"  {k:<24}{mean[k]:.3f}")
+    print(f"  {'best fixed (' + best + ')':<24}{mean[best]:.3f}")
+
+    def line(name, vals):
+        d = [v - r[best] for v, r in zip(vals, rows)]
+        se = st.pstdev(d) / max(1, len(d) - 1) ** 0.5
+        print(f"  {name:<24}{st.mean(vals):.3f}   vs best fixed {st.mean(d):+.3f} (se {se:.3f})")
+    for k in READERS:
+        line(k, [r[k] for r in rows])
+    line("hindsight_best_of_three", hind)
+    for k in READERS:
+        picks = {s: [r for r in rows if r["pick"][k] == s] for s in THREE}
+        print(f"  picks of {k}:")
+        for s in THREE:
+            sub = picks[s]
+            right = sum(r[s] >= max(r[x] for x in THREE) - 1e-12 for r in sub)
+            print(f"    {s:<14} {len(sub) / n:6.1%} of seeds   pick was the seed's best of three "
+                  f"{(right / len(sub)) if sub else float('nan'):.1%}   mean score when picked "
+                  f"{st.mean(r[s] for r in sub) if sub else float('nan'):.3f}")
+    print("  share of seeds where each fixed style is the best of three: "
+          + ", ".join(f"{s} {sum(r[s] >= max(r[x] for x in THREE) - 1e-12 for r in rows) / n:.1%}" for s in THREE))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=1000)
@@ -35,7 +88,13 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--luck", type=int, default=0, help="scenarios for the luck check (0 = skip)")
     ap.add_argument("--redraws", type=int, default=8)
+    ap.add_argument("--readers", action="store_true",
+                    help="print only the regime-reading table (fixed styles, readers, hindsight) and exit")
+    ap.add_argument("--budget", type=int, default=2500, help="planner budget for --readers")
     a = ap.parse_args()
+    if a.readers:
+        reader_report(a.n, a.seed, a.workers, a.budget)
+        return
     res = run_players(a.n, a.seed, workers=a.workers)
     rows = summarise(res)
     print(format_rows(rows, a.n, a.seed))
@@ -68,6 +127,7 @@ def main():
     top = max(over, key=over.get)
     print(f"  seeds where any scripted player scored >= 1: "
           f"{sum(any(sc[n][i] >= 1 - 1e-9 for n in sc) for i in range(a.n)) / a.n:.2%} (most: {top} {over[top]:.2%})")
+    reader_report(a.n, a.seed, a.workers, a.budget)
     if a.luck:
         scen = list(range(a.seed, a.seed + a.luck))
         jobs = [(s, best, k) for s in scen for k in range(a.redraws)]
