@@ -1,9 +1,9 @@
 {
   "title": "QCom-Bench",
-  "subtitle": "One-deal negotiation. Higher is better, left is cheaper.",
+  "subtitle": "",
   "x_label": "Cost per 100 cases (USD, log scale)",
   "y_label": "Score (1.0 = best possible deal)",
-  "footnote": "Cost at list prices; Qwen3-1.7B and 4B are a rented-T4 equivalent. Between 18 and 100 cases per model.",
+  "footnote": "",
   "families": {
     "Claude": "#eb6834",
     "Thinking Machines": "#1baf7a",

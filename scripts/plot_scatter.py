@@ -47,14 +47,20 @@ def draw(data: dict, out: Path, size_px: tuple, dpi: int = 200) -> None:
     fig = plt.figure(figsize=(w, h), dpi=dpi, facecolor=BG)
 
     left, right = (0.085, 0.965) if not square else (0.115, 0.955)
+    has_sub, has_note = bool(data.get("subtitle")), bool(data.get("footnote"))
     top, bottom = (0.80, 0.20) if not square else (0.80, 0.18)
+    if not has_sub:
+        top = 0.83 if not square else 0.84
+    if not has_note:
+        bottom = 0.15 if not square else 0.115
     ax = fig.add_axes([left, bottom, right - left, top - bottom], facecolor=BG)
 
     # title, one quiet line under it
     ty = 0.925 if not square else 0.94
     fig.text(left, ty, data["title"], fontsize=20, fontweight=700, color=INK, ha="left", va="center")
-    fig.text(left, ty - (0.062 if not square else 0.045), data["subtitle"], fontsize=10.5, color=MUTED,
-             ha="left", va="center")
+    if has_sub:
+        fig.text(left, ty - (0.062 if not square else 0.045), data["subtitle"], fontsize=10.5,
+                 color=MUTED, ha="left", va="center")
 
     # axes
     ax.set_xscale("log")
@@ -91,17 +97,18 @@ def draw(data: dict, out: Path, size_px: tuple, dpi: int = 200) -> None:
     handles = [Line2D([0], [0], marker="o", linestyle="", markersize=6.5, markerfacecolor=c,
                       markeredgecolor=BG, markeredgewidth=0.8, label=name) for name, c in fam.items()]
     if square:
-        loc, anchor = "center left", (left - 0.012, ty - 0.045 - 0.045)
+        loc, anchor = "center left", (left - 0.012, ty - (0.09 if has_sub else 0.052))
     else:
-        loc, anchor = "center right", (right + 0.004, ty - 0.03)
+        loc, anchor = "center right", (right + 0.004, ty - (0.03 if has_sub else 0.005))
     leg = fig.legend(handles=handles, loc=loc, bbox_to_anchor=anchor, ncol=len(handles), frameon=False,
                      fontsize=10, handletextpad=0.2, columnspacing=1.3, borderaxespad=0)
     for t in leg.get_texts():
         t.set_color(INK_2)
 
-    note = data["footnote"] if not square else textwrap.fill(data["footnote"], 74)
-    fig.text(left, 0.045 if not square else 0.042, note, fontsize=8.2, color=MUTED,
-             ha="left", va="center", linespacing=1.35)
+    if has_note:
+        note = data["footnote"] if not square else textwrap.fill(data["footnote"], 74)
+        fig.text(left, 0.045 if not square else 0.042, note, fontsize=8.2, color=MUTED,
+                 ha="left", va="center", linespacing=1.35)
     fig.savefig(out, dpi=dpi, facecolor=BG)
     plt.close(fig)
 
