@@ -217,6 +217,12 @@ def main(argv=None):
     ss = sub.add_parser("shelf-show", help="shelf brief, hidden numbers and oracle plan")
     ss.add_argument("--seed", type=int, default=0)
     ss.add_argument("--agent", action="store_true", help="print the tool-agent brief and kickoff instead")
+    sbs = sub.add_parser("season-baselines", help="scripted players on the season environment")
+    sbs.add_argument("--n", type=int, default=500)
+    sbs.add_argument("--seed", type=int, default=0)
+    sss = sub.add_parser("season-show", help="season public view, hidden truth and a scripted player's trace")
+    sss.add_argument("--seed", type=int, default=0)
+    sss.add_argument("--player", default="simple_haggler", help="scripted season player for the trace")
     rp = sub.add_parser("report", help="summarise a run folder")
     rp.add_argument("run_dir")
     rp.add_argument("--env", choices=ENVS, default=None,
@@ -237,6 +243,17 @@ def main(argv=None):
         print(format_shelf_table(rows, a.n, a.seed, extras))
     elif a.cmd == "shelf-show":
         show_shelf(a.seed, agent=a.agent)
+    elif a.cmd == "season-baselines":
+        from .season.show import season_baselines_table
+        print(season_baselines_table(a.n, a.seed))
+    elif a.cmd == "season-show":
+        from .season.baselines import ALL_PLAYERS
+        from .season.show import show_season
+        if a.player not in ALL_PLAYERS:
+            print(f"--player {a.player!r} is not a season player; use one of {', '.join(ALL_PLAYERS)}",
+                  file=sys.stderr)
+            return 2
+        show_season(a.seed, a.player)
     elif a.cmd == "run":
         return cmd_run(a)
     elif a.cmd == "report":
