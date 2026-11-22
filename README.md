@@ -375,6 +375,66 @@ thinking with `--extra-body '{"thinking": {"type": "disabled"}}'` or set the eff
 `Authorization` header; `config.json` records just `api_key_set`, and the key is scrubbed from
 every string written or printed.
 
+### Claude models through Claude Code (`scripts/run_claude_headless.py`)
+
+Claude models play through Claude Code's headless mode (`claude -p`), one process per episode.
+A Claude Code agent normally has file and shell access and could read the hidden numbers from
+this folder, so each process gets no built-in tools (`--tools ""`) and exactly one MCP server,
+`mcp_server/one_deal_mcp.py`, which exposes the 7 game tools (same names, descriptions and
+schemas as `TOOL_SPECS`, each a `call_tool` on one `Episode`; nothing else). The agent sees them
+as `mcp__one_deal__<tool>`; the system prompt is the agent brief with tool names in that form,
+plus a three-line note that plain text reaches no one (`--no-harness-note` drops it); the
+prompt is the kickoff. Each episode runs in a fresh empty temp directory, with
+`ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDECODE` and `ONE_DEAL_*` removed from the environment and
+`CLAUDE_CONFIG_DIR` set to `--config-dir`. The server rewrites
+`<out>/server_records/seed_<n>.json` atomically after every call, so a killed run still leaves
+the game state. The driver is standard library only; the server needs the `mcp` SDK
+(`uv pip install --python .venv/bin/python --index-url https://pypi.org/simple mcp`).
+
+One-time login (owner, by hand, in a directory separate from the machine's normal Claude setup):
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-one-deal claude      # then /login, then exit
+```
+
+```bash
+# print the exact command and files for one seed, run nothing
+python3 scripts/run_claude_headless.py --model claude-haiku-5-5 --n 1 --out runs/claude-haiku-pilot \
+    --config-dir ~/.claude-one-deal --dry-run
+# 5-episode pilot
+python3 scripts/run_claude_headless.py --model claude-haiku-5-5 --n 5 --seed 0 --out runs/claude-haiku-pilot \
+    --config-dir ~/.claude-one-deal --workers 2
+# 100 episodes (resumable: rerun the same command; --retry-errors re-runs errored seeds)
+python3 scripts/run_claude_headless.py --model claude-haiku-5-5 --n 100 --seed 0 --out runs/claude-haiku-100 \
+    --config-dir ~/.claude-one-deal --workers 2 --max-turns 30 --episode-timeout 900 --deadline-minutes 120
+PYTHONPATH=src python3 -m one_deal.cli report runs/claude-haiku-100
+```
+
+Cleanliness gate, checked on every episode from the stream's `system/init` event: the model is
+the one requested (pass the full id; a date suffix is accepted), the tool list holds only the 7
+`mcp__one_deal__*` tools (a built-in `EndConversation` is tolerated and reported), the only MCP
+server is `one_deal` and it is connected, and no plugins are loaded. An unclean episode is
+killed at once and recorded as `error` (`error_reason: unclean_harness`). The first episode runs
+alone; if it is unclean the whole run aborts and prints what it found. The init facts go to
+`config.json` (`harness_init`).
+
+Episode status: `done` when the talks ended (scored from the server's record, which the driver
+also replays through `call_tool` as a check); `abandoned` (score 0) when the agent stopped
+(`agent_stopped`), ran out of turns (`max_turns`) or timed out (`timeout`) before the talks
+ended; `error` (excluded from scores) on a non-zero exit, a missing `result` event, an unclean
+harness, or an auth or usage-limit message, which also stops the whole run (in-flight episodes
+are killed and not written, so a rerun resumes them). Records use the `run_many` schema, plus
+the ordered tool calls and results, the visible assistant text per turn, token usage and the
+client-side cost estimate (`cost_usd_client_estimate`) from the final `result` event, turn
+count and wall time; raw streams are in `<out>/streams/`. Same STOP file and deadline rules as
+`run_many`.
+
+Caveat: this is a different harness from the plain HTTP runner (Claude Code's own request
+loop and tool-call format, no nudge after a text-only turn, a different turn cap, Claude Code
+may add its own context around the system prompt), so scores are not like-for-like with the
+DeepSeek and Qwen runs. Tested only against a fake `claude` (`tests/fake_claude.py`); no real
+`claude -p` run has been made.
+
 ## Kaggle run (`kaggle/`)
 
 First real agents: `Qwen/Qwen3-4B` and `Qwen/Qwen3-1.7B` on a Kaggle "GPU T4 x2" session.
