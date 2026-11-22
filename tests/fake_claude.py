@@ -6,7 +6,8 @@ a stream-json transcript (system/init, assistant and user events, a final result
 
 Behaviour is set by environment variables (they pass through the driver's environment):
   FAKE_CLAUDE_MODE    "normal" (default) or a mode below; "mode@1,3" applies it to seeds 1 and 3 only
-  FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader)
+  FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader; explore_narrow when the MCP
+                      config sets ONE_DEAL_ENV=shelf, which plays a shelf player)
   FAKE_CLAUDE_DUMP    directory: write argv, env and cwd listing to <dir>/seed_<n>.json
 --effort <level> is accepted (low/medium/high/xhigh/max) and echoed in the init event.
 Modes: extra_builtin, extra_mcp, plugin (a non-built-in plugin), skills, api_key, wrong_model, end_conversation (tolerated tool),
@@ -27,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from one_deal.agent import _action_to_call, _RecordingEpisode  # noqa: E402
+from one_deal.agent import ScriptedChatClient, _action_to_call, _RecordingEpisode  # noqa: E402
 from one_deal.baselines import BASELINES  # noqa: E402
 
 REQUIRED_FLAGS = ("-p", "--model", "--strict-mcp-config", "--mcp-config", "--tools", "--allowedTools",
@@ -142,15 +143,20 @@ async def play(opts):
                     emit(result_event("success", True, text, 1))
                     sys.exit(1)
 
-                policy = os.environ.get("FAKE_CLAUDE_POLICY", "tone_reader")
-                plan = BASELINES[policy](_RecordingEpisode(seed)).actions
+                if srv.get("env", {}).get("ONE_DEAL_ENV") == "shelf":
+                    policy = os.environ.get("FAKE_CLAUDE_POLICY", "explore_narrow")
+                    turn_calls = [c for c, _info in ScriptedChatClient(policy, seed, env="shelf").steps]
+                else:
+                    policy = os.environ.get("FAKE_CLAUDE_POLICY", "tone_reader")
+                    plan = BASELINES[policy](_RecordingEpisode(seed)).actions
+                    turn_calls = [([("get_forecast", {})] if i == 0 else []) + [_action_to_call(action)]
+                                  for i, (action, _info) in enumerate(plan)]
                 turn = 0
-                for i, (action, _info) in enumerate(plan):
+                for calls in turn_calls:
                     if turn >= max_turns:
                         emit(result_event("error_max_turns", True, "", turn))
                         sys.exit(1)
                     turn += 1
-                    calls = ([("get_forecast", {})] if i == 0 else []) + [_action_to_call(action)]
                     mid = f"msg_{turn}"
                     emit({"type": "assistant", "message": {
                         "id": mid, "model": model, "role": "assistant",

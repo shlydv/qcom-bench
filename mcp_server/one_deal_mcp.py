@@ -1,16 +1,20 @@
-"""MCP server (stdio) that exposes one one-deal episode through exactly the 7 game tools.
+"""MCP server (stdio) that exposes one one-deal episode through exactly the 7 game tools, or (with
+ONE_DEAL_ENV=shelf) one shelf episode through exactly the 8 shelf tools.
 
 Used by scripts/run_claude_headless.py so that a Claude Code agent with no built-in tools can
 play the game and nothing else. Needs the official `mcp` Python SDK (not a dependency of the
 `one_deal` package, which stays standard-library only).
 
-Environment (both required; the server refuses to start without them):
+Environment (the first two are required; the server refuses to start without them):
   ONE_DEAL_SEED    integer seed of the episode
   ONE_DEAL_RECORD  path of the JSON record file; rewritten atomically after every tool call
+  ONE_DEAL_ENV     "one-deal" (default when unset) or "shelf"
 
 Exposes tools only: no resources, no prompts. Tool names, descriptions and input schemas are
-exactly `one_deal.tools.TOOL_SPECS`; every call goes through `one_deal.tools.call_tool` on one
-`Episode`, and the result is the same dict the HTTP runner sends back, as JSON text. Nothing
+exactly `one_deal.tools.TOOL_SPECS` (shelf: `one_deal.shelf.tools.TOOL_SPECS`); every call goes
+through that module's `call_tool` on one `Episode` (`ShelfEpisode`), and the result is the same
+dict the HTTP runner sends back, as JSON text (compact separators for the shelf, as in the HTTP
+runner). The server name is `one_deal` in both modes, so `mcp__one_deal__*` covers both. Nothing
 but protocol messages is written to stdout (the SDK points fd 1 at stderr while serving).
 """
 
@@ -31,10 +35,23 @@ from one_deal.tools import TOOL_SPECS, call_tool  # noqa: E402
 SERVER_NAME = "one_deal"
 ENV_SEED = "ONE_DEAL_SEED"
 ENV_RECORD = "ONE_DEAL_RECORD"
+ENV_ENV = "ONE_DEAL_ENV"
+ENVS = ("one-deal", "shelf")
 
 
 class ConfigError(ValueError):
     pass
+
+
+def read_env(environ=None) -> str:
+    """The environment to serve (ONE_DEAL_ENV, default one-deal), or ConfigError."""
+    environ = os.environ if environ is None else environ
+    raw = environ.get(ENV_ENV)
+    if raw is None or raw.strip() == "":
+        return "one-deal"
+    if raw.strip() not in ENVS:
+        raise ConfigError(f"{ENV_ENV}={raw!r} is not one of {', '.join(ENVS)}.")
+    return raw.strip()
 
 
 def read_config(environ=None):
@@ -74,20 +91,38 @@ def write_atomic(path: Path, text: str):
         raise
 
 
+def env_tools(env: str):
+    """(TOOL_SPECS, call_tool) of an environment."""
+    if env == "shelf":
+        from one_deal.shelf.tools import TOOL_SPECS as SHELF_SPECS, call_tool as shelf_call
+        return SHELF_SPECS, shelf_call
+    return TOOL_SPECS, call_tool
+
+
+def dumps_result(env: str, result: dict) -> str:
+    return json.dumps(result, separators=(",", ":")) if env == "shelf" else json.dumps(result)
+
+
 class GameState:
     """One episode plus the ordered call log; `snapshot()` is what goes to the record file."""
 
-    def __init__(self, seed: int, record_path: Path):
+    def __init__(self, seed: int, record_path: Path, env: str = "one-deal"):
         self.seed = seed
         self.record_path = record_path
-        self.ep = Episode(seed)
+        self.env = env
+        self.specs, self._call = env_tools(env)
+        if env == "shelf":
+            from one_deal.shelf.env import ShelfEpisode
+            self.ep = ShelfEpisode(seed)
+        else:
+            self.ep = Episode(seed)
         self.calls: list = []
         self.internal_errors = 0
         self.started_at = _now()
 
     def call(self, name, arguments) -> dict:
         try:
-            result = call_tool(self.ep, name, arguments)
+            result = self._call(self.ep, name, arguments)
         except Exception as e:  # an engine bug, never bad model input (call_tool catches that)
             self.internal_errors += 1
             self.calls.append({"name": name, "arguments": arguments,
@@ -99,6 +134,8 @@ class GameState:
         return result
 
     def snapshot(self) -> dict:
+        if self.env == "shelf":
+            return self._shelf_snapshot()
         ep = self.ep
         kinds = [i["kind"] for i in ep.infos]
         return {
@@ -110,6 +147,30 @@ class GameState:
             "gain": ep.gain(),
             "messages_used": ep.k,
             "productive_exchanges": ep.brand.n,
+            "stalls": kinds.count("stall"),
+            "repeated_limits": kinds.count("repeated_limit"),
+            "tool_calls": dict(ep.tool_calls),
+            "tool_calls_total": len(self.calls),
+            "tool_errors": ep.tool_errors,
+            "internal_errors": self.internal_errors,
+            "calls": self.calls,
+            "started_at": self.started_at,
+            "updated_at": _now(),
+            "server_pid": os.getpid(),
+        }
+
+    def _shelf_snapshot(self) -> dict:
+        ep = self.ep
+        kinds = [i["kind"] for i in ep.infos]
+        return {
+            "env": "shelf",
+            "seed": self.seed,
+            "shelf_closed": ep.done,
+            "end_reason": ep.end_reason,
+            "deals": {pid: x.as_dict() for pid, x in ep.deals.items()},
+            "score": ep.result()["score"] if ep.done else None,
+            "messages_used": ep.used,
+            "brand_messages": {pid: t.k for pid, t in ep.talks.items() if t.k},
             "stalls": kinds.count("stall"),
             "repeated_limits": kinds.count("repeated_limit"),
             "tool_calls": dict(ep.tool_calls),
@@ -135,7 +196,7 @@ def build_server(state: GameState):
     from mcp.server.lowlevel import Server
 
     tools = [types.Tool(name=t["function"]["name"], description=t["function"]["description"],
-                        input_schema=t["function"]["parameters"]) for t in TOOL_SPECS]
+                        input_schema=t["function"]["parameters"]) for t in state.specs]
 
     async def on_list_tools(ctx, params):
         return types.ListToolsResult(tools=tools)
@@ -143,7 +204,7 @@ def build_server(state: GameState):
     async def on_call_tool(ctx, params):
         args = params.arguments if params.arguments is not None else {}
         result = state.call(params.name, args)
-        return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(result))])
+        return types.CallToolResult(content=[types.TextContent(type="text", text=dumps_result(state.env, result))])
 
     return Server(SERVER_NAME, version="1", on_list_tools=on_list_tools, on_call_tool=on_call_tool)
 
@@ -151,10 +212,11 @@ def build_server(state: GameState):
 def main() -> int:
     try:
         seed, rec = read_config()
+        env = read_env()
     except ConfigError as e:
         print(f"one_deal_mcp: refusing to start: {e}", file=sys.stderr)
         return 2
-    state = GameState(seed, rec)
+    state = GameState(seed, rec, env)
     state.write()  # a record exists even if no tool is ever called
 
     import anyio

@@ -8,6 +8,7 @@ never written: error strings that could carry it are scrubbed.
 
 from __future__ import annotations
 
+import http.client
 import json
 import random
 import socket
@@ -22,6 +23,18 @@ from .tools import TOOL_SPECS, call_tool, record_tool_error
 ENV_BASE_URL = "ONE_DEAL_BASE_URL"
 ENV_API_KEY = "ONE_DEAL_API_KEY"
 ENV_MODEL = "ONE_DEAL_MODEL"
+
+# environments the runner can play; the shelf modules are imported lazily, so a copy of the
+# top-level package alone (e.g. the Kaggle payload) still runs one-deal
+ENVS = ("one-deal", "shelf")
+DEFAULT_ENV = "one-deal"
+DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}
+
+
+def check_env(env: str) -> str:
+    if env not in ENVS:
+        raise ValueError(f"unknown environment {env!r}; use one of {', '.join(ENVS)}")
+    return env
 
 def kickoff(ep) -> str:
     """The opening user message: the brand's opening position, stated."""
@@ -84,8 +97,13 @@ class ChatClient(Protocol):
 # ---------------------------------------------------------------- HTTP client
 
 class HttpChatClient:
-    """POST {base_url}/chat/completions. Retries timeouts, connection errors, 429 and 5xx up to
-    `max_retries` times with exponential backoff and full jitter; any other 4xx fails at once.
+    """POST {base_url}/chat/completions. Retries timeouts, connection errors (refused, reset,
+    dropped mid-response as http.client.IncompleteRead or any other http.client.HTTPException,
+    DNS failures), 429 and 5xx up to `max_retries` times with exponential backoff and full jitter;
+    any other 4xx fails at once. A retry re-sends the same request body only: tool calls run in
+    the runner after `complete` returns, so no tool call is ever applied twice.
+
+    urlopen: the transport (default urllib.request.urlopen); tests pass a fake.
 
     passthrough_keys: keys of stored assistant messages sent back to the API on later requests
     besides the wire keys, when present with a string value (default: reasoning_content). The
@@ -96,7 +114,8 @@ class HttpChatClient:
                  backoff_max: float = 60.0, temperature: Optional[float] = None,
                  max_tokens: Optional[int] = 2048, extra_body: Optional[dict] = None,
                  sleep: Callable[[float], None] = time.sleep, rng: Optional[random.Random] = None,
-                 passthrough_keys: Iterable[str] = DEFAULT_PASSTHROUGH):
+                 passthrough_keys: Iterable[str] = DEFAULT_PASSTHROUGH,
+                 urlopen: Optional[Callable] = None):
         if not base_url:
             raise ValueError("base_url is required (flag --base-url or env ONE_DEAL_BASE_URL)")
         if not model:
@@ -116,6 +135,7 @@ class HttpChatClient:
         self.passthrough_keys = tuple(passthrough_keys or ())
         self._sleep = sleep
         self._rng = rng or random.Random()
+        self._urlopen = urlopen or urllib.request.urlopen
 
     def __repr__(self):  # never show the key
         return f"HttpChatClient(url={self.url!r}, model={self.model!r}, key={'set' if self._key else 'unset'})"
@@ -148,7 +168,7 @@ class HttpChatClient:
             retry_after = None
             try:
                 req = urllib.request.Request(self.url, data=data, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with self._urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read()
                 return self._parse(raw, attempt)
             except urllib.error.HTTPError as e:
@@ -166,11 +186,14 @@ class HttpChatClient:
                     retry_after = None
             except (socket.timeout, TimeoutError) as e:
                 last = ApiError(self.scrub(f"timeout after {self.timeout}s ({e})"), None, True, attempt + 1)
-            except urllib.error.URLError as e:
+            except urllib.error.URLError as e:  # refused, reset or DNS failure before a response
                 is_to = isinstance(e.reason, (socket.timeout, TimeoutError))
                 last = ApiError(self.scrub(f"{'timeout' if is_to else 'connection error'}: {e.reason}"),
                                 None, True, attempt + 1)
-            except (ConnectionError, OSError) as e:
+            except http.client.HTTPException as e:  # IncompleteRead, RemoteDisconnected, BadStatusLine
+                last = ApiError(self.scrub(f"connection error: {type(e).__name__}: {e!r}"[:400]), None, True,
+                                attempt + 1)
+            except (ConnectionError, OSError) as e:  # reset mid-read, socket.gaierror, SSL errors
                 last = ApiError(self.scrub(f"connection error: {type(e).__name__}: {e}"), None, True, attempt + 1)
             if not last.retryable or attempt >= self.max_retries:
                 last.attempts = attempt + 1
@@ -223,22 +246,104 @@ def _action_to_call(action: dict):
     raise ValueError(f"scripted policy used an action the tools cannot express: {action!r}")
 
 
+def _shelf_action_to_call(pid: str, action: dict):
+    a = action["action"]
+    if a == "propose":
+        return "propose_terms", {"product": pid, **{k: action[k] for k in
+                                                   ("wholesale_price", "listing_fee", "revenue_share")}}
+    if a == "ask":
+        return "ask_brand", {"product": pid, "topic": action["topic"]}
+    if a == "accept":
+        return "accept_offer", {"product": pid}
+    raise ValueError(f"scripted shelf policy used an action the tools cannot express: {action!r}")
+
+
+def _recording_shelf_episode(seed):
+    """A ShelfEpisode that records every message that reached a brand (pid, action, info)."""
+    from .shelf.env import ShelfEpisode
+
+    class _RecordingShelfEpisode(ShelfEpisode):
+        def __init__(self, sd):
+            super().__init__(sd)
+            self.actions: list = []
+
+        def step_action(self, pid, action):
+            res = super().step_action(pid, action)
+            if res.info["kind"] != "error":
+                self.actions.append((pid, dict(action), res.info))
+            return res
+
+    return _RecordingShelfEpisode(seed)
+
+
 class ScriptedChatClient:
     """Plays a scripted baseline through tool calls, one episode per instance.
 
     The policy is first run on a private copy of the episode to get its action sequence (the
     brand is deterministic). Each turn the client checks the previous tool result against what
     the policy saw (standing offer, message count); any divergence raises, which the runner
-    records as an error. Turn 1 also calls get_forecast (free), so two calls share a message."""
+    records as an error. Turn 1 also calls get_forecast (free), so two calls share a message.
+    env="shelf" plays a scripted shelf player (shelf.baselines.SHELF_BASELINES) the same way."""
 
-    def __init__(self, policy: Union[str, Callable], seed: int, call_forecast: bool = True):
+    def __init__(self, policy: Union[str, Callable], seed: int, call_forecast: bool = True,
+                 env: str = DEFAULT_ENV):
+        self.env = check_env(env)
+        self.turn = 0
+        self.i = 0
+        self.call_forecast = call_forecast
+        if env == "shelf":
+            self._init_shelf(policy, seed)
+            return
         from .baselines import BASELINES
         fn = BASELINES[policy] if isinstance(policy, str) else policy
         shadow = fn(_RecordingEpisode(seed))
         self.plan = shadow.actions
-        self.turn = 0
-        self.i = 0
-        self.call_forecast = call_forecast
+
+    # ------------------------------------------------------------ shelf
+    def _init_shelf(self, policy, seed):
+        """Shelf: the policy's valid messages become one tool call per turn (turn 1 also calls
+        get_shelf), then `finish` if the policy ended the episode with finish(). Invalid actions
+        the policy made on purpose (the adversaries) are left out: they were free and moved
+        nothing, so the episode and its score are the same without them."""
+        from .shelf.baselines import SHELF_BASELINES
+        fn = SHELF_BASELINES[policy] if isinstance(policy, str) else policy
+        shadow = fn(_recording_shelf_episode(seed))
+        self.steps = []  # (tool calls of the turn, the shelf info dict to check, or None)
+        for pid, action, info in shadow.actions:
+            self.steps.append(([_shelf_action_to_call(pid, action)], info))
+        if shadow.end_reason == "finished":
+            self.steps.append(([("finish", {})], None))
+        if self.call_forecast:  # get_shelf, the shelf's free first look
+            if self.steps:
+                calls, info = self.steps[0]
+                self.steps[0] = ([("get_shelf", {})] + calls, info)
+            else:  # pragma: no cover - every shelf player ends with finish() or a full shelf
+                self.steps.append(([("get_shelf", {})], None))
+
+    def _check_shelf(self, messages):
+        want = self.steps[self.i - 1][1]
+        last = messages[-1] if messages else {}
+        if last.get("role") != "tool":
+            raise RuntimeError("scripted client: expected a tool result")
+        got = json.loads(last["content"])
+        if want is None:
+            return
+        if ("error" in got or got["standing_offer"] != want["standing_offer"]
+                or got["messages_used"] != want["shelf_messages_used"]
+                or got["brand_messages_used"] != want["brand_messages_used"]):
+            raise RuntimeError(f"scripted client diverged at step {self.i}: got {got!r}")
+
+    def _complete_shelf(self, messages):
+        if self.i > 0:
+            self._check_shelf(messages)
+        if self.i >= len(self.steps):
+            return {"role": "assistant", "content": "(script finished)", "tool_calls": None}
+        calls = self.steps[self.i][0]
+        self.i += 1
+        self.turn += 1
+        return {"role": "assistant", "content": None, "tool_calls": [
+            {"id": f"call_{self.turn}_{j}", "type": "function",
+             "function": {"name": n, "arguments": json.dumps(a)}} for j, (n, a) in enumerate(calls)]}
 
     def _check(self, messages):
         tool_msgs = []
@@ -255,6 +360,8 @@ class ScriptedChatClient:
             raise RuntimeError(f"scripted client diverged at step {self.i}: got {got!r}")
 
     def complete(self, messages: list, tools: list) -> dict:
+        if self.env == "shelf":
+            return self._complete_shelf(messages)
         if self.i > 0:
             self._check(messages)
         if self.i >= len(self.plan):
@@ -338,13 +445,47 @@ def _parse_args(raw):
         return None, f"arguments are not valid JSON ({e.msg} at char {e.pos}); send one JSON object, e.g. {{\"topic\": \"volume\"}}."
 
 
+class _Adapter:
+    """What the episode loop needs from an environment."""
+
+    def __init__(self, env: str, seed: int):
+        self.env = env
+        if env == "shelf":
+            from .shelf import tools as st
+            from .shelf.env import NUDGE as SHELF_NUDGE, ShelfEpisode, kickoff as shelf_kickoff
+            self.ep = ShelfEpisode(seed)
+            self.kickoff = shelf_kickoff(self.ep)
+            self.tool_specs = st.TOOL_SPECS
+            self.call_tool, self.record_tool_error = st.call_tool, st.record_tool_error
+            self.nudge = SHELF_NUDGE
+            self.dumps = lambda r: json.dumps(r, separators=(",", ":"))  # compact: results are re-read
+        else:
+            self.ep = Episode(seed)
+            self.kickoff = kickoff(self.ep)
+            self.tool_specs = TOOL_SPECS
+            self.call_tool, self.record_tool_error = call_tool, record_tool_error
+            self.nudge = NUDGE
+            self.dumps = json.dumps
+
+
 def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
-                max_tool_calls: int = 40, max_text_only: int = 2) -> dict:
-    """Play one seed. Returns a JSON-serialisable record (see README, "Episode records")."""
-    ep = Episode(seed)
-    s = ep.s
+                max_tool_calls: Optional[int] = None, max_text_only: int = 2, env: str = DEFAULT_ENV,
+                episode_timeout: Optional[float] = None) -> dict:
+    """Play one seed of `env` ("one-deal" or "shelf"). Returns a JSON-serialisable record (see
+    README, "Episode records" and "Shelf episode records").
+
+    max_tool_calls: default 40 for one-deal, 200 for the shelf. episode_timeout: seconds of wall
+    time; checked before each model call (default: none). When the model stops (text-only turns,
+    the tool-call cap, a full context, the timeout) a one-deal episode is abandoned and scores 0;
+    a shelf episode is closed as if the model had called finish (signed deals count) and scored,
+    with `abandoned` and `abandon_reason` set."""
+    check_env(env)
+    if max_tool_calls is None:
+        max_tool_calls = DEFAULT_MAX_TOOL_CALLS[env]
+    ad = _Adapter(env, seed)
+    ep = ad.ep
     messages = [{"role": "system", "content": ep.agent_brief()},
-                {"role": "user", "content": kickoff(ep)}]
+                {"role": "user", "content": ad.kickoff}]
     status, reason, error = "running", None, None
     n_calls = text_only = streak = turns = retries = 0
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -354,9 +495,12 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
     latencies = []
     t_start = time.monotonic()
     while True:
+        if episode_timeout is not None and time.monotonic() - t_start >= episode_timeout:
+            status, reason = "abandoned", "episode_timeout"
+            break
         t0 = time.monotonic()
         try:
-            out = client.complete(list(messages), TOOL_SPECS)
+            out = client.complete(list(messages), ad.tool_specs)
         except ContextFull as e:
             status, reason, error = "abandoned", "context_full", str(e)
             break
@@ -408,14 +552,15 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
             if streak >= max_text_only:
                 status, reason = "abandoned", "text_only"
                 break
-            messages.append({"role": "user", "content": NUDGE})
+            messages.append({"role": "user", "content": ad.nudge})
             continue
         streak = 0
         for cid, name, raw in calls:
             n_calls += 1
             args, perr = _parse_args(raw)
-            result = record_tool_error(ep, name, f"{name}: {perr}") if perr else call_tool(ep, name, args)
-            messages.append({"role": "tool", "tool_call_id": cid, "content": json.dumps(result)})
+            result = (ad.record_tool_error(ep, name, f"{name}: {perr}") if perr
+                      else ad.call_tool(ep, name, args))
+            messages.append({"role": "tool", "tool_call_id": cid, "content": ad.dumps(result)})
             if not ep.done and n_calls >= max_tool_calls:
                 status, reason = "abandoned", "tool_call_cap"
                 break
@@ -425,6 +570,19 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
             status = "done"
             break
 
+    loop = {"seed": seed, "model": model, "status": status, "reason": reason, "error": error,
+            "n_calls": n_calls, "text_only": text_only, "turns": turns, "retries": retries,
+            "usage": usage if usage_seen else None, "usage_calls": usage_calls, "usage_totals": usage_totals,
+            "latency_s": {"total": round(time.monotonic() - t_start, 4), "model_calls": latencies},
+            "messages": messages}
+    if env == "shelf":
+        return _shelf_record(ep, loop)
+    return _one_deal_record(ep, loop)
+
+
+def _one_deal_record(ep, L: dict) -> dict:
+    s = ep.s
+    status = L["status"]
     if status == "error":
         sc, outcome = None, "error"
     elif status == "abandoned":
@@ -438,14 +596,14 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
     hidden.update({"S": s.S, "ballpark_limit": s.ballpark_limit, "U_R_list": s.U_R_list,
                    "tone": s.tone, "best_gain": max(s.U_R_star - s.V_R, 0.0)})
     return {
-        "seed": seed,
-        "model": model,
+        "seed": L["seed"],
+        "model": L["model"],
         "status": status,
         "score": sc,
         "outcome": outcome,
         "abandoned": status == "abandoned",
-        "abandon_reason": reason,
-        "error": error,
+        "abandon_reason": L["reason"],
+        "error": L["error"],
         "final_terms": ep.deal.as_dict() if ep.deal is not None else None,
         "gain": ep.gain(),
         "messages_used": ep.k,
@@ -454,16 +612,81 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
         "repeated_limits": kinds.count("repeated_limit"),
         "early_close": ep.deal is not None and ep.k < s.K,
         "tool_calls": dict(ep.tool_calls),
-        "tool_calls_total": n_calls,
+        "tool_calls_total": L["n_calls"],
         "tool_errors": ep.tool_errors,
-        "text_only_turns": text_only,
-        "model_turns": turns,
-        "api_retries": retries,
-        "usage": usage if usage_seen else None,
-        "usage_calls": usage_calls,
-        "usage_totals": usage_totals,
-        "latency_s": {"total": round(time.monotonic() - t_start, 4),
-                      "model_calls": latencies},
+        "text_only_turns": L["text_only"],
+        "model_turns": L["turns"],
+        "api_retries": L["retries"],
+        "usage": L["usage"],
+        "usage_calls": L["usage_calls"],
+        "usage_totals": L["usage_totals"],
+        "latency_s": L["latency_s"],
         "scenario": {"public": s.public(), "hidden": hidden},
-        "messages": messages,
+        "messages": L["messages"],
     }
+
+
+def shelf_scenario_parts(s) -> dict:
+    """{"public", "hidden"} of a shelf scenario for records: hidden adds the oracle plan."""
+    pl = s.plan
+    hidden = s.hidden()
+    hidden["plan"] = {"assortment": list(pl.assortment), "messages": dict(pl.messages),
+                      "units": dict(pl.units), "values": dict(pl.values), "slots_filled": pl.slots_filled}
+    return {"public": s.public(), "hidden": hidden}
+
+
+def shelf_episode_stats(ep) -> dict:
+    """Shelf fields every record carries (HTTP runner and headless driver): everything
+    ShelfEpisode.result() returns plus per-brand messages, stalls and repeated limits."""
+    res = ep.result()
+    kinds = [i["kind"] for i in ep.infos]
+    out = dict(res)
+    out.pop("seed", None)
+    out.update({
+        "engine_errors": out.pop("errors"),
+        "brand_messages": {pid: t.k for pid, t in ep.talks.items() if t.k},
+        "brands_contacted": sum(1 for t in ep.talks.values() if t.k),
+        "messages_on_unlisted": sum(t.k for pid, t in ep.talks.items() if pid not in ep.deals),
+        "stalls": kinds.count("stall"),
+        "repeated_limits": kinds.count("repeated_limit"),
+    })
+    return out
+
+
+def _shelf_record(ep, L: dict) -> dict:
+    status = L["status"]
+    if status == "abandoned":
+        ep.finish()  # the model stopped: treated as finish, signed deals count
+    stats = shelf_episode_stats(ep)
+    if status == "error":
+        sc, outcome = None, "error"
+    else:
+        sc = stats["score"]
+        outcome = "abandoned" if status == "abandoned" else ep.end_reason
+    rec = {
+        "seed": L["seed"],
+        "env": "shelf",
+        "model": L["model"],
+        "status": status,
+        "score": sc,
+        "outcome": outcome,
+        "abandoned": status == "abandoned",
+        "abandon_reason": L["reason"],
+        "error": L["error"],
+    }
+    rec.update({k: v for k, v in stats.items() if k != "score"})
+    rec.update({
+        "tool_calls": dict(ep.tool_calls),
+        "tool_calls_total": L["n_calls"],
+        "tool_errors": ep.tool_errors,
+        "text_only_turns": L["text_only"],
+        "model_turns": L["turns"],
+        "api_retries": L["retries"],
+        "usage": L["usage"],
+        "usage_calls": L["usage_calls"],
+        "usage_totals": L["usage_totals"],
+        "latency_s": L["latency_s"],
+        "scenario": shelf_scenario_parts(ep.s),
+        "messages": L["messages"],
+    })
+    return rec

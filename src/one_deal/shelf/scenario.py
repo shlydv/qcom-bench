@@ -36,7 +36,7 @@ COMPLEMENTS_PER_PRODUCT = 0.2     # number of complement pairs = round(0.2 * N)
 
 # filler (store brand): profit per slot = FILLER_LEVEL * the median list-terms profit of the
 # N products; margin and price give its GMV and units
-FILLER_LEVEL = (1.4, 1.7)
+FILLER_LEVEL = (1.15, 1.35)
 FILLER_MARGIN = (0.35, 0.45)
 FILLER_PRICE = 0.8
 

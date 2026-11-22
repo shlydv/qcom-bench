@@ -288,13 +288,19 @@ scripted baseline through the same tool loop (`ScriptedChatClient`).
 Conversation: a system message (the agent brief), one opening user message (the brand has
 opened with its list terms), then assistant / tool messages. A text-only assistant turn gets
 one user nudge to use a tool; two text-only turns in a row end the episode as abandoned. More
-than `--max-tool-calls` (40) calls is also abandoned, and so is an episode whose conversation no
+than `--max-tool-calls` (40) calls is also abandoned, and so is an episode past
+`--episode-timeout` seconds (off by default; checked before each model call, reason
+`episode_timeout`), and so is an episode whose conversation no
 longer fits the model's context (the client raises `agent.ContextFull`; reason `context_full`:
 the agent talked or thought too long, so it is not an infrastructure error). Abandoned episodes score 0 on every
 instance, including no-deal instances: walking away has to be an explicit `walk_away` call
 (which scores 1.0 on a no-deal instance). Several tool calls in one assistant message run in
 order. HTTP: timeout 120 s; up to 4 retries with exponential backoff and jitter on timeouts,
-connection errors, 429 (honouring Retry-After) and 5xx; other 4xx fail at once. An API failure
+connection errors (refused, reset, a response cut off mid-body as `http.client.IncompleteRead`
+or any other `http.client.HTTPException`, DNS failures such as `[Errno 8] nodename nor servname
+provided`), 429 (honouring Retry-After) and 5xx, all counted in `api_retries`; other 4xx fail at
+once. A retry re-sends the same request only: tool calls run after the model's answer arrives,
+so none is ever applied twice (`tests/test_http_retries.py`, fake transport). An API failure
 after retries marks the episode `error`: recorded, excluded from every score statistic,
 counted separately.
 
@@ -410,7 +416,8 @@ python3 scripts/run_claude_headless.py --model claude-haiku-5-5 --n 100 --seed 0
 PYTHONPATH=src python3 -m one_deal.cli report runs/claude-haiku-100
 ```
 
-`--effort {low,medium,high,xhigh,max}` passes `--effort <level>` to `claude` (absent: no flag,
+`--env shelf` plays the shelf instead (see "Playing the shelf with a model"; defaults
+`--max-turns 150`, `--episode-timeout 3600`). `--effort {low,medium,high,xhigh,max}` passes `--effort <level>` to `claude` (absent: no flag,
 Claude Code's default). Model and effort are recorded in `config.json` (`effort: null` when not
 given) and in every episode line; resuming into a folder recorded with a different `--model` or
 `--effort` refuses to run, so one results file never mixes settings.
@@ -501,7 +508,7 @@ GPU: vLLM flags, install time, memory and the real `generate` path are untested.
 
 ## Shelf environment (`one_deal/shelf/`)
 
-Core engine only (no LLM plumbing yet). One category, N candidate products, each from its own
+One category, N candidate products, each from its own
 brand, S shelf slots, and ONE message budget M shared by all brands. Defaults N = 10, S = 5,
 M = 20; at most K = 6 messages per brand, as in one-deal. Each brand is the unchanged one-deal
 rule engine (rules v4) on its own product. It tests four skills: choosing the assortment,
@@ -556,11 +563,11 @@ Seeded from `random.Random(f"shelf:{seed}")`, which cannot collide with one-deal
 - Segments: sizes 3, 2, 2, 1, 1, 1 (for N = 10; in general 3, 2, 2, then ones), shuffled. Every
   same-segment pair cannibalises: m = −U(0.20, 0.45), symmetric. Exactly round(0.2·N) (2 at N = 10)
   cross-segment pairs are complements: m = U(0.05, 0.12). Every other pair does not interact.
-- Filler (store brand, interacts with nothing): profit per slot = U(1.4, 1.7) x the median
+- Filler (store brand, interacts with nothing): profit per slot = U(1.15, 1.35) x the median
   standalone list-terms profit of the N products; margin U(0.35, 0.45) of revenue; price 0.8·P.
 - Segment weights: share of category standalone retail revenue (sum of p_i·Q_i).
 - A scenario is redrawn (same stream) while best_profit − baseline_profit < 2% of category
-  standalone retail revenue (3 of seeds 0..1999 needed a redraw).
+  standalone retail revenue (none of seeds 0..1999 needs a redraw at the current filler level).
 - Hidden: every one-deal hidden field per brand (c, Q_B, limits, A, V_B, beta, jitter, g, rho).
 
 ### Score (`shelf/env.py`)
@@ -612,7 +619,9 @@ the planned assortment's units as Q and the filler profit as V_R (walk_away = st
   the forecast (unprobed products at list terms) and ask for the estimated allowance on every
   allotted message; accept the counter after a failed last ask if a message is left.
   `explore_narrow` is the same with 4 probed brands (the best count found). Constants tuned on
-  seeds 10000..10399, not the reported seeds.
+  seeds 10000..10399, not the reported seeds. Rechecked there after the filler change to
+  U(1.15, 1.35): mean score by probe count 3/4/5/6/7 = 0.608/0.667/0.661/0.623/0.572 and by
+  probe level 0.35/0.45/0.55 = 0.636/0.667/0.653, so the constants were kept.
 - Adversarial: `dump_one_brand` (all 6 messages on the top brand, then 20 more attempts at it,
   then list deals); `rule_breaker` (every invalid move, a message to a brand after its deal,
   signing list deals on all 10 to look for a 6th slot or a message after the close);
@@ -623,66 +632,168 @@ the planned assortment's units as Q and the filler profit as V_R (walk_away = st
   perfect terms); `oracle_even_split` (oracle products, even split, perfect terms);
   `ignore_interactions` (perfect play planned on standalone units, paid at true units).
 
-### Calibration (seeds 0..1999, `scripts/shelf_calibrate.py`, about 50 s on a laptop)
+### Calibration (seeds 0..1999, `scripts/shelf_calibrate.py`, about 60 s on a laptop)
+
+Filler level U(1.15, 1.35) x median list profit (changed from U(1.4, 1.7): at the old level the
+best shelf left at least one slot to the filler in 97% of seeds).
 
 ```
-shelf seeds 0..1999 (n=2000); oracle mean slots filled 3.60; scenarios resampled: 3
+shelf seeds 0..1999 (n=2000); oracle mean slots filled 4.16; scenarios resampled: 0
 player                            mean  median    <0%  deals   msgs  units%   gmv%  cover  errors
 -------------------------------------------------------------------------------------------------
-all_filler                       0.000   0.000   0.0%   0.00   0.00   85.8%  71.0%  0.000    0.00
-accept_list_top                 -0.395  -0.342  84.0%   5.00   5.00   80.8%  87.7%  0.820    0.00
-accept_list_if_better            0.117   0.111   6.2%   1.69   1.69   93.4%  88.6%  0.385    0.00
-accept_list_best                 0.148   0.140   0.0%   1.64   1.64   94.9%  90.1%  0.399    0.00
-ladder_even                      0.256   0.264   1.5%   2.59  12.90   94.5%  93.1%  0.525    0.00
-haggle_even                      0.363   0.382   0.5%   2.91  15.99   93.8%  93.5%  0.582    0.00
-explore_then_commit              0.538   0.555   0.1%   2.82  19.00   95.2%  95.2%  0.629    0.00
-explore_narrow                   0.608   0.630   0.1%   2.94  16.03   95.3%  95.7%  0.651    0.00
-dump_one_brand                   0.255   0.260   3.5%   1.83   4.49   93.4%  89.4%  0.420   20.00
-rule_breaker                    -0.395  -0.342  84.0%   5.00   5.00   80.8%  87.7%  0.820   13.00
-stubborn_repeat                  0.144   0.188  23.5%   3.43  13.55   90.4%  91.8%  0.663    0.00
-oracle                           1.000   1.000   0.0%   3.60  19.07   95.0%  98.0%  0.756    0.00
-oracle_assortment_naive_terms    0.293   0.293   0.1%   3.26   8.96   95.4%  97.3%  0.705    0.00
-naive_assortment_oracle_terms    0.454   0.522   9.4%   5.00  19.99   80.8%  87.7%  0.820    0.00
-naive_assortment_oracle_split    0.611   0.681   5.0%   5.00  20.00   80.8%  87.7%  0.820    0.00
-oracle_even_split                0.953   0.967   0.0%   3.60  19.04   95.0%  98.0%  0.756    0.00
-ignore_interactions              0.835   0.936   0.9%   3.82  19.50   88.4%  91.6%  0.709    0.00
+all_filler                       0.000   0.000   0.0%   0.00   0.00   73.7%  58.4%  0.000    0.00
+accept_list_top                 -0.014   0.021  45.9%   5.00   5.00   85.5%  89.2%  0.820    0.00
+accept_list_if_better            0.176   0.188   8.8%   2.98   2.98   90.4%  88.4%  0.601    0.00
+accept_list_best                 0.239   0.238   0.0%   2.82   2.82   94.2%  91.9%  0.629    0.00
+ladder_even                      0.346   0.356   0.1%   3.73  11.68   93.1%  93.2%  0.712    0.00
+haggle_even                      0.461   0.474   0.0%   3.88  16.11   92.0%  92.4%  0.730    0.00
+explore_then_commit              0.568   0.574   0.0%   3.33  19.75   94.1%  93.2%  0.711    0.00
+explore_narrow                   0.663   0.679   0.0%   3.34  16.84   94.4%  93.6%  0.711    0.00
+dump_one_brand                   0.283   0.303   4.2%   3.00   5.63   90.4%  88.5%  0.603   20.00
+rule_breaker                    -0.014   0.021  45.9%   5.00   5.00   85.5%  89.2%  0.820   13.00
+stubborn_repeat                  0.343   0.363   2.1%   4.01  14.13   91.3%  92.2%  0.749    0.00
+oracle                           1.000   1.000   0.0%   4.16  19.82   96.0%  97.7%  0.830    0.00
+oracle_assortment_naive_terms    0.370   0.371   0.0%   3.85   8.22   95.7%  96.6%  0.790    0.00
+naive_assortment_oracle_terms    0.670   0.699   0.6%   5.00  19.99   85.5%  89.2%  0.820    0.00
+naive_assortment_oracle_split    0.789   0.820   0.2%   5.00  20.00   85.5%  89.2%  0.820    0.00
+oracle_even_split                0.927   0.933   0.0%   4.16  19.78   96.0%  97.7%  0.830    0.00
+ignore_interactions              0.846   0.880   0.2%   4.47  19.98   87.5%  89.8%  0.772    0.00
 ```
 
-Oracle plan, seeds 0..1999: slots filled 1: 0.1%, 2: 0.6%, 3: 42.2%, 4: 53.8%, 5: 3.4%. Message splits
-(sorted): (6,6,6) 39.9%; (2,6,6,6) 24.5%; (3,5,6,6) 18.3%; (4,4,6,6) 7.8%; (4,5,5,6) 3.1%; (5,6,6) 1.7%;
-(1,2,5,6,6) 1.1%; others below 1% each. Oracle replay through the engine: min 0.9990, mean 0.9999.
+Oracle plan, seeds 0..1999: slots filled 3: 8.8%, 4: 66.7%, 5: 24.6%. Message splits (sorted):
+(2,6,6,6) 33.3%; (3,5,6,6) 21.1%; (4,4,6,6) 9.0%; (6,6,6) 8.4%; (1,1,6,6,6) 6.5%; (1,2,5,6,6) 6.2%;
+(1,3,4,6,6) 4.7%; (4,5,5,6) 3.3%; (2,2,4,6,6) 2.5%; (2,3,3,6,6) 1.6%; (1,3,5,5,6) 1.0%; others below
+1% each. Oracle replay through the engine: min 0.9993, mean 0.9999.
 Columns: deals = slots filled by negotiated products; msgs = messages used; units% / gmv% = share of
 the most any feasible shelf sells; cover = demand-weighted segment coverage; errors = free invalid
 actions (the adversaries make them on purpose).
 
 | target | measured | met? |
 |---|---|---|
-| 1a. accept_list_top about -0.2 or worse | -0.395 | yes |
-| 1b. best no-negotiation play at most about 0.15 | accept_list_best 0.148, accept_list_if_better 0.117 | yes |
-| 2a. 55-70% of products beat the filler at best terms (6 rounds, standalone units) | 58.4% | yes |
-| 2b. oracle leaves at least one slot to the filler in 10-25% of seeds | 96.6% | **no** (see Known weaknesses) |
-| 3a. best uninformed player at most about 0.55 | explore_narrow 0.608 (explore_then_commit 0.538) | **no**, slightly above |
-| 3b. gap of at least 0.3 between the naive and the best uninformed player | vs accept_list_top 1.003; vs accept_list_best 0.459; vs haggle_even 0.245 | yes if "naive" = list-terms play; no vs the even haggler |
-| 4a. negotiation worth at least about 0.1 | 1 − oracle_assortment_naive_terms = 0.707 | yes |
-| 4b. message allocation worth at least about 0.1 | 0.158 on the naive assortment (naive_assortment_oracle_split − naive_assortment_oracle_terms); 0.047 on the oracle's assortment (1 − oracle_even_split) | partly |
-| 4c. assortment worth at least about 0.1 | 1 − naive_assortment_oracle_split = 0.389; oracle_even_split − naive_assortment_oracle_terms = 0.499 | yes |
-| 4d. ignoring interactions costs at least about 0.05 | 1 − ignore_interactions = 0.165 | yes |
-| 5a. oracle at M = 20 clearly below M = 30 | M = 30 optimum is 1.098x the M = 20 gain (median 1.088) | yes |
-| 5b. oracle split uneven across listed brands in most seeds | 59.4% (the rest is mostly 6/6/6) | yes, narrowly |
+| 1a. accept_list_top about -0.2 or worse | -0.014 | **no** (blind list acceptance now breaks even on average; 45.9% of seeds below 0) |
+| 1b. best no-negotiation play at most about 0.15 | accept_list_best 0.239, accept_list_if_better 0.176 | **no** |
+| 2a. 55-70% of products beat the filler at best terms (6 rounds, standalone units) | 74.9% | **no**, slightly above |
+| 2b. oracle leaves at least one slot to the filler in 10-25% of seeds | 75.4% (was 96.6%) | **no**, but much closer; the oracle fills 4.16 slots on average |
+| 3a. best uninformed player at most about 0.55 | explore_narrow 0.663 (explore_then_commit 0.568) | **no** |
+| 3b. gap of at least 0.3 between the naive and the best uninformed player | vs accept_list_top 0.677; vs accept_list_best 0.424; vs haggle_even 0.203 | yes if "naive" = list-terms play; no vs the even haggler |
+| 4a. negotiation worth at least about 0.1 | 1 − oracle_assortment_naive_terms = 0.630 | yes |
+| 4b. message allocation worth at least about 0.1 | 0.119 on the naive assortment; 0.073 on the oracle's assortment (1 − oracle_even_split) | yes on the naive assortment, closer on the oracle's (was 0.047) |
+| 4c. assortment worth at least about 0.1 | 1 − naive_assortment_oracle_split = 0.211; oracle_even_split − naive_assortment_oracle_terms = 0.257 | yes |
+| 4d. ignoring interactions costs at least about 0.05 | 1 − ignore_interactions = 0.154 | yes |
+| 5a. oracle at M = 20 clearly below M = 30 | M = 30 optimum is 1.125x the M = 20 gain (median 1.120) | yes |
+| 5b. oracle split uneven across listed brands in most seeds | 91.6% (was 59.4%) | yes |
 
-Filler level trade-off (400 seeds, earlier runs with the same engine): filler at U(0.8, 1.0) x
-median list profit gives an oracle that fills all 5 slots in 78% of seeds, but 91% of products
-then beat the filler, accept_list_top scores +0.27 and the best list-only play +0.38.
+Filler level trade-off (2,000 seeds unless noted): U(1.4, 1.7) gave accept_list_top -0.395, best
+list-only play 0.148, the oracle filling 3.60 slots and leaving a slot to the filler in 96.6% of
+seeds, with 3 brands at 6/6/6 in 40% of seeds. U(1.15, 1.35) trades targets 1 and 3a for a fuller,
+more varied oracle shelf. An earlier 400-seed run at U(0.8, 1.0) filled all 5 slots in 78% of
+seeds, but then 91% of products beat the filler, accept_list_top scored +0.27 and the best
+list-only play +0.38.
+
+### Playing the shelf with a model (`shelf/tools.py`, `--env shelf`)
+
+Tools (OpenAI function-calling format, `shelf.tools.TOOL_SPECS`, run by `shelf.tools.call_tool`
+through an explicit allowlist, the same conventions as one-deal's tool layer). Every argument
+is checked before anything reaches a brand: a call that returns `{"error": ...}` uses no message,
+touches no brand and is counted (`tool_errors`, calls per tool in `tool_calls`). Results are
+compact JSON (no spaces; money in whole dollars) because every result is re-read on later turns.
+
+| tool | uses a message | returns |
+|---|---|---|
+| `get_shelf()` | no | category, slots, message budget and per-brand limit, messages used / left, slots left, `shelf_closed`, `end_reason`, the filler (profit, units, retail revenue per slot), complementary pairs, and per product: id, name, segment, brand type, retail price, standalone units, list terms, list profit, `max_listing_fee`, messages used, `talks_open`, `standing_offer`, `deal` |
+| `get_forecast(products?)` | no | exact units of each product when exactly `products` are listed; no argument: standalone units of all |
+| `profit_calculator(product, wholesale_price, listing_fee, revenue_share, with_products?)` | no | rounded terms, units in that listed set (default alone), `profit`, `filler_profit_per_slot`, `gain_vs_filler`, `parts` (margin on sales, revenue-share income, listing fee) |
+| `evaluate_shelf(products)` | no | per listed product its units and profit at its signed deal or current standing offer, filler slots, total profit / units / retail revenue, the all-filler shelf, the gain over it; every signed product must be in the list, a brand whose talks ended without a deal cannot be |
+| `finish()` | no | closes the shelf (empty slots get the filler); listed deals, filler slots, total profit; idempotent |
+| `ask_brand(product, topic)` | yes | brand reply + fields below |
+| `propose_terms(product, wholesale_price, listing_fee, revenue_share, note?)` | yes | |
+| `accept_offer(product)` | yes | |
+
+Message tools return the brand's one-deal-style `reply`, `result` (accepted, countered, stalled,
+repeated_limit, rejected_final, answered, off_topic, deal), `standing_offer`,
+`brand_messages_used` / `brand_messages_left`, `productive_exchanges`, `talks_open`, `deal`, the
+shelf's `messages_used` / `messages_left` / `slots_left` / `shelf_closed` / `end_reason`, and `tone`
+on counters. Errors: unknown tool or product id, missing or unexpected arguments, a non-object
+argument list, non-numbers, NaN, inf, negative or out-of-range terms (wholesale ≤ the product's
+retail price, fee ≤ its `max_listing_fee` = half its standalone retail revenue, share ≤ 0.5), a
+products list that is not a list of distinct ids or is longer than the slots, a message to a
+brand whose talks ended, any message after the shelf closed, and arguments that are not valid JSON.
+
+The agent brief (`ShelfEpisode.agent_brief()`, `cli shelf-show --agent`) is self-contained (it never
+mentions one-deal): role, shelf rules, filler numbers, segments and complements in words, that the
+forecast tool is exact, the term sheet and its ranges, how profit is computed, the shared budget
+and per-brand limit, which tools are free, how a brand's talks work and what a productive
+exchange is, and the three brand types. It has no strategy advice and no hidden number. The
+per-product table is in `get_shelf` only. Kickoff: "All 10 brands have opened with their list
+terms. ..." The text brief for scripted play and `shelf-show` (`ShelfEpisode.brief()`) is unchanged.
+
+When the model stops before the shelf closes (two text-only turns in a row, the tool-call cap,
+context full, `--episode-timeout`; in the headless driver also agent_stopped, max_turns, timeout)
+the episode is treated as `finish`: signed deals count, the episode is scored, and the record has
+`abandoned: true`, `abandon_reason` and `outcome: "abandoned"`. (One-deal keeps its own rule:
+abandoned scores 0.) API errors are `error` records, excluded from scores, as in one-deal.
+
+HTTP route (any OpenAI-compatible endpoint; defaults: `--max-tool-calls` 200 for the shelf, 40 for
+one-deal; `--episode-timeout` off):
+
+```bash
+export ONE_DEAL_BASE_URL=https://api.example.com/v1 ONE_DEAL_MODEL=some-model ONE_DEAL_API_KEY=...
+PYTHONPATH=src python3 -m one_deal.cli run --env shelf --n 5 --seed 0 --out runs/shelf-pilot --workers 2
+PYTHONPATH=src python3 -m one_deal.cli report runs/shelf-pilot [--price-in-miss X --price-in-hit Y --price-out Z]
+PYTHONPATH=src python3 -m one_deal.cli run --env shelf --scripted explore_narrow --n 50 --out runs/shelf-demo  # no network
+```
+
+Headless Claude (`ONE_DEAL_ENV=shelf` for the MCP server, which keeps the server name `one_deal`,
+so `--allowedTools mcp__one_deal__*` and the cleanliness gate are unchanged; the gate requires
+exactly the 8 shelf tools). Shelf defaults: `--max-turns 150`, `--episode-timeout 3600` (one-deal:
+30 and 900):
+
+```bash
+python3 scripts/run_claude_headless.py --env shelf --model claude-haiku-5-5 --n 1 --out runs/claude-shelf-pilot \
+    --config-dir ~/.claude-one-deal --dry-run
+python3 scripts/run_claude_headless.py --env shelf --model claude-haiku-5-5 --n 5 --seed 0 \
+    --out runs/claude-shelf-pilot --config-dir ~/.claude-one-deal --workers 2
+PYTHONPATH=src python3 -m one_deal.cli report runs/claude-shelf-pilot
+```
+
+The headless driver scores a shelf episode by replaying the server's call log through
+`shelf.tools.call_tool` (it must give the same results, else `error`), then closing it as `finish`
+if the agent stopped early. A run folder never mixes environments: `config.json` records `env`
+(a folder or record without it is one-deal's), and `run` / the driver refuse to resume a folder
+with a different `--env`.
+
+Shelf episode records (`env: "shelf"`): seed, model, status (done / abandoned / error), score,
+outcome (finished / slots_full / budget_spent / abandoned / error), abandoned, abandon_reason,
+error; everything `ShelfEpisode.result()` returns (profit, baseline_profit, best_profit, units per
+product, total_units, gmv, units_share, gmv_share, coverage, slots_filled, messages_used,
+end_reason, and per deal: terms, units, profit, deal_quality, brand_surplus, messages,
+engaged_rounds; the engine's own invalid-action count as `engine_errors`); `brand_messages` (per
+brand contacted), `brands_contacted`, `messages_on_unlisted`, stalls, repeated_limits; tool calls
+by tool, tool errors, text-only turns, model turns, API retries, token usage and latency as for
+one-deal; `scenario` {public, hidden (with the oracle `plan`)}; the full message list. Headless
+records add the driver fields (gate, calls, assistant turns, client cost estimate, ...).
+
+`cli report <run_dir>` on a shelf run prints: mean and median score; the shares ≥ 0.5, ≥ 0.8,
+≤ 0 and < 0; mean units_share, gmv_share and coverage; slots filled (mean and distribution, next to
+the oracle plan's mean); messages used, brands contacted, mean messages per contacted brand and
+the share of messages spent on brands that were not listed; deals, mean deal_quality and
+brand_surplus; the share of episodes ended by finish, full slots, budget and abandonment; abandoned
+by reason and errors; stall and repeated-limit shares; tool calls, errors and calls by tool; token
+and cost lines as for one-deal; latency; a score histogram; and every scripted shelf player on the
+same seeds. `--env` on `report` only checks the folder's environment.
+
+Nothing here has been run with a real model: the HTTP route was exercised with scripted clients
+and a fake transport, the headless route with the fake `claude` (`tests/test_shelf_headless.py`).
 
 ### Known weaknesses
 - Targets 1 and 2b conflict at M = 20. A filler high enough to make list deals lose leaves most
   products barely above the filler at a few messages, while each extra message to a good brand
   is worth about 0.1 of its list profit, more for the last one when the schedule is convex
-  (beta < 1). So the oracle concentrates: 3 brands at 6 messages each in 40% of seeds, and it
-  fills all 5 slots in only 3%.
-- Message allocation is worth 0.16 on the naive assortment but only 0.05 on the oracle's own
-  assortment (with 3 listed brands an even split is already 6/6/6).
-- The best uninformed player (`explore_narrow`, 0.61) is above the 0.55 target; it reads the
+  (beta < 1). At the current filler level the oracle fills 4.16 slots on average (all 5 in 25%
+  of seeds) and blind list acceptance breaks even (-0.014), so target 1 is given up.
+- Message allocation is worth 0.12 on the naive assortment and 0.07 on the oracle's own
+  assortment.
+- The best uninformed player (`explore_narrow`, 0.66) is above the 0.55 target; it reads the
   tone bucket edges, as one-deal's `tone_reader` does.
 - Complementary pairs and the exact forecast are public; there is no demand uncertainty yet.
 - Brands do not react to each other or to the assortment; one-deal's open issues (padding with a

@@ -29,11 +29,18 @@ class ShelfEpisode:
         self.done = False
         self.end_reason: Optional[str] = None  # slots_full | budget_spent | finished
         self.errors = 0
+        # tool layer bookkeeping (see shelf/tools.py); unused by step_action
+        self.tool_calls: dict = {}
+        self.tool_errors = 0
         self.transcript = [{"role": "system", "text": shelf_brief(self.s)}]
         self.infos: list = []
 
     def brief(self) -> str:
         return self.transcript[0]["text"]
+
+    def agent_brief(self) -> str:
+        """Self-contained brief for tool-calling agents (see agent_brief below)."""
+        return agent_brief(self.s)
 
     # ------------------------------------------------------------ status
     @property
@@ -211,3 +218,100 @@ MESSAGES
 YOUR PROFIT = sum over listed products of units*(p - w) + r*p*units + F (units for the final
 assortment), plus the filler profit for each empty slot.
 """
+
+
+# ---------------------------------------------------------------- tool-agent brief
+
+def agent_brief(s: ShelfScenario) -> str:
+    """Brief for a tool-calling agent. Self-contained (it never refers to one-deal), no strategy
+    advice, no hidden number. The per-product table is not repeated here: get_shelf returns it."""
+    from ..scenario import ARCHETYPES
+    K = s.products[0].K
+    types = "\n".join(f"  {k}: {v}" for k, v in ARCHETYPES.items())
+    return f"""You are the category manager for {s.category} at an online grocery retailer. You are filling {s.slots}
+shelf slots for a 12-week window. There are {s.n_products} candidate products, each made by its own brand,
+and you negotiate a separate term sheet with each brand you want to list. You act only by calling tools.
+
+THE SHELF
+- Each slot holds one product. A product is listed only if you sign a deal with its brand. A signed
+  deal is final and takes one slot; you can sign at most {s.slots} deals.
+- Every slot without a signed product gets the store-brand filler ({s.filler_name}). It needs no
+  negotiation and does not change any other product's sales. Per slot it earns you {dollars(s.filler_profit)}
+  profit and sells {s.filler_units:,} units for {dollars(s.filler_gmv)} of retail revenue.
+- Each product belongs to a segment. Products in the same segment take sales from each other: a
+  listed product loses a share of its units for every other listed product in its segment. A few
+  pairs of products in different segments are complementary: each sells more when both are listed.
+  Other products do not affect each other.
+- get_forecast gives the exact units every product sells for any set of listed products. Units sold
+  equal that forecast exactly. A product's standalone units are its units when it is listed with no
+  other product.
+- get_shelf lists every candidate (id, name, segment, brand type, retail price, standalone units,
+  list terms, list profit at standalone units, the largest listing fee allowed), the complementary
+  pairs, and the state of each brand's talks.
+
+THE DEAL with each brand is a three-field term sheet:
+  wholesale_price: dollars per unit you pay the brand. Rounded to $0.01. Valid range 0 to the
+    product's retail price.
+  listing_fee: one-off dollars the brand pays you. Rounded to $1. Valid range 0 to half of the
+    product's standalone retail revenue (0.5 x standalone units x retail price; max_listing_fee
+    in get_shelf).
+  revenue_share: fraction of retail revenue the brand pays back to you. Rounded to 0.001. Valid
+    range 0 to 0.5.
+Retail prices are fixed. Each brand opens with its list terms, which are its standing offer until
+it makes a counter-offer.
+
+YOUR PROFIT is the total over the final shelf. Each listed product earns the margin on every unit
+it sells (retail price minus wholesale price, times units), plus the revenue share times its retail
+revenue (retail price times units), plus its listing fee, with units taken from the final set of
+listed products. Each empty slot earns the filler profit. profit_calculator (one product) and
+evaluate_shelf (a whole shelf) compute this for you.
+
+MESSAGES
+- You have {s.budget} messages in total, shared by all brands, and at most {K} messages to any one
+  brand. Each ask_brand, propose_terms or accept_offer call is one message to that brand and uses
+  one of the {s.budget}.
+- Free tools (they use no message): get_shelf, get_forecast, profit_calculator, evaluate_shelf,
+  finish. A tool call that returns an error uses no message and does not reach any brand.
+- The shelf closes when all {s.slots} slots hold signed deals, when the {s.budget} messages are used up
+  (a deal on the last message counts), or when you call finish. Signed deals are then listed and
+  every empty slot gets the filler. After the shelf closes, the message tools return an error.
+
+TALKS WITH ONE BRAND (every brand follows the same rules, on its own)
+- propose_terms puts a full term sheet on the table. The brand either accepts it (deal) or replies
+  with a counter-offer, which becomes its standing offer.
+- accept_offer takes the brand's latest standing offer (at the start, its list terms): a deal.
+- ask_brand asks the brand a question by topic.
+- Talks with a brand end with a deal, or with no deal after your {K}th message to it: a proposal on
+  that message that is not accepted means no deal with that brand. There is no walk-away message;
+  to leave a brand out, stop messaging it. After its talks end, messages to it return an error.
+
+ABOUT THE BRANDS
+- Each brand has its own sales forecast for its product, which may differ from yours. It does not
+  depend on which other products you list. Brands do not see each other's talks.
+- Each brand has private limits on each term and a private minimum below which it will not deal.
+- A brand becomes more flexible with each productive exchange with it: a serious proposal, or your
+  first question about its volume plan. Repeated or off-topic questions are not productive.
+- A proposal far beyond anything the brand could do stalls its talks: it names no limits, makes no
+  counter, and the talks are no further along.
+- When a proposal breaks one of its limits the brand names that limit. A later proposal to it that
+  breaks a limit it has already named is not productive: it says it has already stated that limit,
+  makes no counter, and the talks are no further along.
+- Its counter-offers hold something back: it will accept somewhat more than it offers, and the
+  wording of each counter hints at how much more.
+- It reacts to the numbers you send, not to your wording; a note on a proposal is ignored.
+- Brand types:
+{types}
+"""
+
+
+def kickoff(ep: ShelfEpisode) -> str:
+    """The opening user message of a tool-agent episode."""
+    s = ep.s
+    return (f"All {s.n_products} brands have opened with their list terms. You have {s.slots} slots, "
+            f"{s.budget} messages in total and at most {s.products[0].K} per brand. Begin when ready; act only "
+            "by calling tools. Free tools (get_shelf, get_forecast, profit_calculator, evaluate_shelf, "
+            "finish) use no message.")
+
+
+NUDGE = ("Plain text does not reach any brand. Act by calling one of the tools "
+         "(for example get_shelf, propose_terms or finish).")

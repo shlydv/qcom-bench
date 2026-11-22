@@ -9,10 +9,11 @@ import statistics
 import sys
 from urllib.parse import urlparse
 
-from .agent import DEFAULT_PASSTHROUGH, ENV_API_KEY, ENV_BASE_URL, ENV_MODEL, HttpChatClient, ScriptedChatClient
+from .agent import (DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, DEFAULT_PASSTHROUGH, ENV_API_KEY, ENV_BASE_URL, ENV_MODEL,
+                    ENVS, HttpChatClient, ScriptedChatClient)
 from .baselines import BASELINES
 from .env import Episode
-from .runs import report, run_many
+from .runs import EnvMismatch, load_records, record_env, report, run_many
 from .scenario import generate
 
 DEFAULT_MAX_TOKENS = 2048
@@ -117,10 +118,15 @@ def format_shelf_table(rows, n, seed, extras) -> str:
     return "\n".join(lines)
 
 
-def show_shelf(seed: int, out=print):
-    from .shelf.env import ShelfEpisode
+def show_shelf(seed: int, out=print, agent: bool = False):
+    from .shelf.env import ShelfEpisode, kickoff
     ep = ShelfEpisode(seed)
     s = ep.s
+    if agent:
+        out(ep.agent_brief())
+        out("KICKOFF (first user message)")
+        out(kickoff(ep))
+        return ep
     out(ep.brief())
     out("HIDDEN NUMBERS")
     for pid in s.product_ids:
@@ -178,13 +184,15 @@ def main(argv=None):
     sh.add_argument("--seed", type=int, default=0)
     sh.add_argument("--agent", action="store_true", help="print the tool-agent brief instead")
     r = sub.add_parser("run", help="play seeds with a model (or a scripted baseline) through the tools")
+    r.add_argument("--env", choices=ENVS, default=DEFAULT_ENV, help="environment (default one-deal)")
     r.add_argument("--n", type=int, default=100)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--out", required=True, help="run folder, e.g. runs/<name>")
     r.add_argument("--model", default=None, help=f"model name (or env {ENV_MODEL})")
     r.add_argument("--base-url", default=None, help=f"OpenAI-compatible base URL (or env {ENV_BASE_URL})")
-    r.add_argument("--scripted", default=None, choices=sorted(BASELINES),
-                   help="play a scripted baseline through the tools instead of a model (no network)")
+    r.add_argument("--scripted", default=None, metavar="PLAYER",
+                   help="play a scripted baseline through the tools instead of a model (no network): one-deal "
+                        f"{', '.join(sorted(BASELINES))}; shelf: any shelf-baselines player")
     r.add_argument("--workers", type=int, default=4)
     r.add_argument("--deadline-minutes", type=float, default=120.0)
     r.add_argument("--timeout", type=float, default=120.0, help="seconds per HTTP request")
@@ -197,15 +205,22 @@ def main(argv=None):
                          f"default {', '.join(DEFAULT_PASSTHROUGH)})")
     pb.add_argument("--no-pass-back", action="store_true", help="send no extra assistant keys back")
     r.add_argument("--extra-body", default=None, help="JSON object merged into every request body")
-    r.add_argument("--max-tool-calls", type=int, default=40)
+    r.add_argument("--max-tool-calls", type=int, default=None,
+                   help="tool calls per episode before it is abandoned (default: one-deal "
+                        f"{DEFAULT_MAX_TOOL_CALLS['one-deal']}, shelf {DEFAULT_MAX_TOOL_CALLS['shelf']})")
+    r.add_argument("--episode-timeout", type=float, default=None,
+                   help="seconds of wall time per episode, checked before each model call (default none)")
     r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
     sb = sub.add_parser("shelf-baselines", help="scripted players on the shelf environment")
     sb.add_argument("--n", type=int, default=2000)
     sb.add_argument("--seed", type=int, default=0)
     ss = sub.add_parser("shelf-show", help="shelf brief, hidden numbers and oracle plan")
     ss.add_argument("--seed", type=int, default=0)
+    ss.add_argument("--agent", action="store_true", help="print the tool-agent brief and kickoff instead")
     rp = sub.add_parser("report", help="summarise a run folder")
     rp.add_argument("run_dir")
+    rp.add_argument("--env", choices=ENVS, default=None,
+                    help="expected environment (default: read from the records); refuses on a mismatch")
     rp.add_argument("--pass-at", type=float, default=0.8)
     rp.add_argument("--no-baselines", action="store_true")
     rp.add_argument("--price-in-miss", type=float, default=None, help="$ per 1M input tokens, cache miss")
@@ -221,10 +236,15 @@ def main(argv=None):
         rows, extras = run_shelf_baselines(a.n, a.seed)
         print(format_shelf_table(rows, a.n, a.seed, extras))
     elif a.cmd == "shelf-show":
-        show_shelf(a.seed)
+        show_shelf(a.seed, agent=a.agent)
     elif a.cmd == "run":
         return cmd_run(a)
     elif a.cmd == "report":
+        if a.env is not None:
+            got = sorted({record_env(r) for r in load_records(a.run_dir)})
+            if got and got != [a.env]:
+                print(f"{a.run_dir} holds {', '.join(got)} episodes, not {a.env}", file=sys.stderr)
+                return 2
         print(report(a.run_dir, pass_at=a.pass_at, with_baselines=not a.no_baselines,
                      price_in_miss=a.price_in_miss, price_in_hit=a.price_in_hit, price_out=a.price_out))
     else:
@@ -235,9 +255,19 @@ def main(argv=None):
 
 def cmd_run(a) -> int:
     seeds = list(range(a.seed, a.seed + a.n))
+    env = a.env
     if a.scripted:
+        if env == "shelf":
+            from .shelf.baselines import SHELF_BASELINES
+            known = SHELF_BASELINES
+        else:
+            known = BASELINES
+        if a.scripted not in known:
+            print(f"--scripted {a.scripted!r} is not a {env} player; use one of {', '.join(sorted(known))}",
+                  file=sys.stderr)
+            return 2
         name = f"scripted:{a.scripted}"
-        client = lambda sd: ScriptedChatClient(a.scripted, sd)  # per-episode state
+        client = lambda sd: ScriptedChatClient(a.scripted, sd, env=env)  # per-episode state
         cfg = {"model": name, "scripted": a.scripted, "base_url": None}
         secret = None
     else:
@@ -268,9 +298,14 @@ def cmd_run(a) -> int:
                "temperature": a.temperature, "max_tokens": max_tokens,
                "max_tokens_source": "flag" if a.max_tokens is not None else "default",
                "extra_body": extra, "pass_back": pass_back, "api_key_set": secret is not None}
-    res = run_many(client, seeds, a.out, workers=a.workers, deadline_minutes=a.deadline_minutes,
-                   model_name=name, config=cfg, retry_errors=a.retry_errors,
-                   max_tool_calls=a.max_tool_calls, secret=secret)
+    try:
+        res = run_many(client, seeds, a.out, workers=a.workers, deadline_minutes=a.deadline_minutes,
+                       model_name=name, config=cfg, retry_errors=a.retry_errors,
+                       max_tool_calls=a.max_tool_calls, secret=secret, env=env,
+                       episode_timeout=a.episode_timeout)
+    except EnvMismatch as e:
+        print(str(e), file=sys.stderr)
+        return 2
     return 0 if res["errors"] == 0 else 1
 
 

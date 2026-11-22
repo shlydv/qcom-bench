@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from .agent import add_usage, new_usage_totals, run_episode
+from .agent import DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, add_usage, check_env, new_usage_totals, run_episode
 from .baselines import BASELINES
 from .env import Episode
 from .scenario import generate
@@ -51,10 +51,39 @@ def latest_by_seed(recs: Iterable[dict]) -> dict:
     return out
 
 
+class EnvMismatch(ValueError):
+    """A run folder already holds another environment's episodes (or config)."""
+
+
+def record_env(r: dict) -> str:
+    """The environment of an episode record (records without the field are one-deal's)."""
+    return r.get("env") or DEFAULT_ENV
+
+
+def env_clash(out, env: str) -> Optional[str]:
+    """Why running `env` into run folder `out` would mix environments, or None. A config or
+    record without an `env` field is one-deal's (written before the shelf existed)."""
+    out = Path(out)
+    cfg_path = out / CONFIG
+    if cfg_path.exists():
+        try:
+            old = json.loads(cfg_path.read_text())
+        except json.JSONDecodeError:
+            old = {}
+        got = old.get("env") or DEFAULT_ENV
+        if got != env:
+            return f"{out} holds a {got} run; this run asks for --env {env}"
+    envs = {record_env(r) for r in load_records(out)}
+    if envs - {env}:
+        return f"{out / EPISODES} holds {', '.join(sorted(envs - {env}))} episodes, not {env}"
+    return None
+
+
 def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
              deadline_minutes: Optional[float] = 120, model_name: Optional[str] = None,
-             config: Optional[dict] = None, retry_errors: bool = False, max_tool_calls: int = 40,
-             secret: Optional[str] = None, log: Callable[[str], None] = print) -> dict:
+             config: Optional[dict] = None, retry_errors: bool = False, max_tool_calls: Optional[int] = None,
+             secret: Optional[str] = None, log: Callable[[str], None] = print, env: str = DEFAULT_ENV,
+             episode_timeout: Optional[float] = None) -> dict:
     """Programmatic entry point (the CLI `run` command is a thin wrapper).
 
     client: any object with `complete(messages, tools) -> dict` (see agent.ChatClient), shared
@@ -67,7 +96,17 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
         file exists; running episodes finish and are written.
     config: extra fields for <out_dir>/config.json (never put a key in it). secret: a string
         (the API key) scrubbed from everything written.
+    env: "one-deal" (default) or "shelf". A run folder never mixes environments: EnvMismatch is
+        raised (before anything is written) if <out_dir> holds another environment's run.
+    max_tool_calls: default 40 for one-deal, 200 for the shelf. episode_timeout: seconds per
+        episode (default none; see agent.run_episode).
     Returns {"written", "errors", "stopped", "skipped"}."""
+    check_env(env)
+    if max_tool_calls is None:
+        max_tool_calls = DEFAULT_MAX_TOOL_CALLS[env]
+    clash = env_clash(out_dir, env)
+    if clash:
+        raise EnvMismatch(f"refusing to run: {clash}. Use a new run folder.")
     if hasattr(client, "complete"):
         client_factory = lambda _sd: client
     elif callable(client):
@@ -78,8 +117,10 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
     seeds = list(seeds)
     config = dict(config or {})
     config.setdefault("model", model_name)
-    config.update({"seeds": [seeds[0], seeds[-1]] if seeds else [], "n": len(seeds), "workers": workers,
-                   "deadline_minutes": deadline_minutes, "max_tool_calls": max_tool_calls})
+    config.update({"env": env, "seeds": [seeds[0], seeds[-1]] if seeds else [], "n": len(seeds),
+                   "workers": workers, "deadline_minutes": deadline_minutes, "max_tool_calls": max_tool_calls})
+    if episode_timeout is not None:
+        config["episode_timeout"] = episode_timeout
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     cfg_path = out / CONFIG
@@ -112,10 +153,14 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
 
     def job(sd):
         try:
-            return run_episode(client_factory(sd), sd, model=model, max_tool_calls=max_tool_calls)
+            return run_episode(client_factory(sd), sd, model=model, max_tool_calls=max_tool_calls, env=env,
+                               episode_timeout=episode_timeout)
         except Exception as e:  # pragma: no cover - run_episode already catches client errors
-            return {"seed": sd, "model": model, "status": "error", "score": None, "outcome": "error",
-                    "error": f"runner failure: {type(e).__name__}: {e}"}
+            rec = {"seed": sd, "model": model, "status": "error", "score": None, "outcome": "error",
+                   "error": f"runner failure: {type(e).__name__}: {e}"}
+            if env != DEFAULT_ENV:
+                rec["env"] = env
+            return rec
 
     written = errors = 0
     stopped = None
@@ -285,6 +330,12 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
     recs = load_records(run_dir)
     if not recs:
         return f"no episodes in {run_dir / EPISODES}"
+    envs = sorted({record_env(r) for r in recs})
+    if len(envs) > 1:
+        return f"{run_dir / EPISODES} mixes environments ({', '.join(envs)}); no report"
+    if envs == ["shelf"]:
+        return shelf_report(run_dir, recs, with_baselines, price_in_miss=price_in_miss,
+                            price_in_hit=price_in_hit, price_out=price_out)
     latest = latest_by_seed(recs)
     dup = len(recs) - len(latest)
     allr = [latest[k] for k in sorted(latest)]
@@ -359,4 +410,117 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
             L.append(f"  {name:<15}{_mean(s2):>7.3f}{statistics.median(s2):>8.3f}{_pct(d, m):>8}"
                      f"{_pct(sum(x >= pass_at for x in s2), m):>8}{_pct(sum(x >= 0.95 for x in s2), m):>8}"
                      f"{_pct(sum(x <= 0 for x in s2), m):>8}")
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------- shelf report
+
+SHELF_END_REASONS = ("finished", "slots_full", "budget_spent", "abandoned")
+SHELF_ABANDON_REASONS = ("text_only", "tool_call_cap", "context_full", "episode_timeout", "agent_stopped",
+                         "max_turns", "timeout")
+
+
+def shelf_baseline_rows(seeds: list) -> list:
+    """Every scripted shelf player on `seeds`: (name, scores, results)."""
+    from .shelf.baselines import SHELF_BASELINES
+    from .shelf.env import ShelfEpisode
+    from .shelf.scenario import generate as shelf_generate
+    scen = [shelf_generate(sd) for sd in seeds]
+    rows = []
+    for name, fn in SHELF_BASELINES.items():
+        res = [fn(ShelfEpisode(s)).result() for s in scen]
+        rows.append((name, [r["score"] for r in res], res))
+    return rows
+
+
+def shelf_report(run_dir: Path, recs: list, with_baselines: bool = True, *,
+                 price_in_miss: Optional[float] = None, price_in_hit: Optional[float] = None,
+                 price_out: Optional[float] = None) -> str:
+    latest = latest_by_seed(recs)
+    dup = len(recs) - len(latest)
+    allr = [latest[k] for k in sorted(latest)]
+    errs = [r for r in allr if r.get("status") == "error"]
+    ok = [r for r in allr if r.get("status") != "error"]
+    models = sorted({str(r.get("model")) for r in allr})
+    tok = token_lines(recs, price_in_miss, price_in_hit, price_out,
+                      n_errored=sum(r.get("status") == "error" for r in recs), n_superseded=dup)
+    L = [f"run: {run_dir}   env: shelf   model: {', '.join(models)}",
+         f"episodes: {len(allr)} seeds ({len(ok)} scored, {len(errs)} errored and excluded from "
+         f"every score statistic{f'; {dup} superseded lines ignored' if dup else ''})"]
+    if not ok:
+        L.append("no scored episodes")
+        return "\n".join(L + tok)
+    n = len(ok)
+    sc = [r["score"] for r in ok]
+    L.append(f"score: mean {_mean(sc):.3f}  median {statistics.median(sc):.3f}  (abandoned episodes are "
+             f"scored as if the model had called finish: signed deals count)")
+    L.append(f"share score >= 0.5: {_pct(sum(x >= 0.5 for x in sc), n)}   >= 0.8: {_pct(sum(x >= 0.8 for x in sc), n)}"
+             f"   <= 0: {_pct(sum(x <= 0 for x in sc), n)}   < 0: {_pct(sum(x < 0 for x in sc), n)}")
+    L.append(f"mean units_share {_mean([r['units_share'] for r in ok]):.3f}   gmv_share "
+             f"{_mean([r['gmv_share'] for r in ok]):.3f}   coverage {_mean([r['coverage'] for r in ok]):.3f}")
+    slots = [r["slots_filled"] for r in ok]
+    dist = {k: sum(x == k for x in slots) for k in sorted(set(slots))}
+    oracle_slots = [r["scenario"]["hidden"]["plan"]["slots_filled"] for r in ok]
+    L.append(f"slots filled: mean {_mean(slots):.2f} (" + ", ".join(f"{k}: {_pct(v, n)}" for k, v in dist.items())
+             + f")   oracle plan on the same seeds: mean {_mean(oracle_slots):.2f}")
+    msgs = [r["messages_used"] for r in ok]
+    contacted = [r["brands_contacted"] for r in ok]
+    per_brand = [r["messages_used"] / r["brands_contacted"] for r in ok if r["brands_contacted"]]
+    tot_msgs = sum(msgs)
+    unlisted = sum(r["messages_on_unlisted"] for r in ok)
+    L.append(f"messages used: mean {_mean(msgs):.2f} of {ok[0]['scenario']['public']['message_budget']}   "
+             f"brands contacted: mean {_mean(contacted):.2f}   messages per contacted brand: mean "
+             f"{_mean(per_brand):.2f}   share of messages on brands not listed: {_pct(unlisted, tot_msgs)}")
+    dq = [d["deal_quality"] for r in ok for d in r["deals"].values()
+          if isinstance(d.get("deal_quality"), (int, float)) and d["deal_quality"] == d["deal_quality"]]
+    bs = [d["brand_surplus"] for r in ok for d in r["deals"].values()]
+    L.append(f"deals: {sum(slots)}   mean deal_quality {_mean(dq):.3f} (profit / best profit for that product "
+             f"at 6 rounds in the final shelf)   mean brand_surplus {_mean(bs):.3f}")
+    ends = {k: 0 for k in SHELF_END_REASONS}
+    for r in ok:
+        k = "abandoned" if r.get("abandoned") else r.get("end_reason")
+        ends[k] = ends.get(k, 0) + 1
+    L.append("ended by: " + "   ".join(f"{k} {_pct(v, n)} ({v})" for k, v in ends.items()))
+    reasons = {}
+    for r in ok:
+        if r.get("abandoned"):
+            reasons[r.get("abandon_reason")] = reasons.get(r.get("abandon_reason"), 0) + 1
+    L.append(f"abandoned (scored as finish): {sum(reasons.values())} ("
+             + (", ".join(f"{k} {v}" for k, v in sorted(reasons.items(), key=lambda kv: str(kv[0]))) or "none")
+             + f")   errors: {len(errs)}")
+    if errs:
+        first = errs[0].get("error") or ""
+        L.append(f"  first error (seed {errs[0]['seed']}): {first[:160]}")
+    L.append(f"stall share (>=1 stalled proposal): {_pct(sum(r['stalls'] > 0 for r in ok), n)}   "
+             f"repeated-limit share: {_pct(sum(r.get('repeated_limits', 0) > 0 for r in ok), n)}")
+    calls = sum(r["tool_calls_total"] for r in ok)
+    terr = sum(r["tool_errors"] for r in ok)
+    L.append(f"tool calls per episode: mean {calls / n:.2f}   tool errors: {terr} "
+             f"({_pct(terr, calls)} of calls)   text-only turns: {sum(r.get('text_only_turns', 0) for r in ok)}")
+    by_tool = {}
+    for r in ok:
+        for k, v in r["tool_calls"].items():
+            by_tool[k] = by_tool.get(k, 0) + v
+    L.append("calls by tool: " + ", ".join(f"{k} {v}" for k, v in sorted(by_tool.items())))
+    L.extend(tok)
+    lat = [x for r in ok for x in (r.get("latency_s") or {}).get("model_calls", [])]
+    if lat:
+        L.append(f"latency per model call: mean {_mean(lat):.3f}s  max {max(lat):.3f}s   "
+                 f"API retries: {sum(r.get('api_retries', 0) for r in ok)}")
+    L.append("histogram of scores:")
+    for label, pred in HIST_BINS:
+        c = sum(1 for x in sc if pred(x))
+        L.append(f"  {label:>8} | {'#' * round(50 * c / n):<50} {c:5d} ({_pct(c, n)})")
+    if with_baselines:
+        seeds = [r["seed"] for r in ok]
+        L.append(f"scripted shelf players on the same {len(seeds)} seeds (step_action, no tools):")
+        L.append(f"  {'player':<31}{'mean':>7}{'median':>8}{'<0':>7}{'slots':>7}{'msgs':>7}{'units%':>8}"
+                 f"{'gmv%':>7}{'cover':>7}")
+        for name, s2, res in shelf_baseline_rows(seeds):
+            m = len(s2)
+            L.append(f"  {name:<31}{_mean(s2):>7.3f}{statistics.median(s2):>8.3f}"
+                     f"{_pct(sum(x < 0 for x in s2), m):>7}{_mean([x['slots_filled'] for x in res]):>7.2f}"
+                     f"{_mean([x['messages_used'] for x in res]):>7.2f}"
+                     f"{100 * _mean([x['units_share'] for x in res]):>7.1f}%"
+                     f"{100 * _mean([x['gmv_share'] for x in res]):>6.1f}%{_mean([x['coverage'] for x in res]):>7.3f}")
     return "\n".join(L)

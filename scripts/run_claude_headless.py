@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Play one-deal seeds with Claude models through Claude Code's headless mode (`claude -p`).
+"""Play one-deal (or, with --env shelf, shelf) seeds with Claude models through Claude Code's
+headless mode (`claude -p`).
 
 Standard library only. One `claude -p` process per episode, run in a fresh empty temp
 directory, with no built-in tools and exactly one MCP server (mcp_server/one_deal_mcp.py, which
@@ -8,7 +9,8 @@ schema `one_deal.cli report` reads, plus <out>/config.json, the raw stream of ev
 (<out>/streams/) and the server's per-episode record (<out>/server_records/).
 
 Every episode is checked from the stream's system/init event (the cleanliness gate): the model
-is the requested one, the tools are only mcp__one_deal__* (EndConversation tolerated), the only
+is the requested one, the tools are exactly the environment's mcp__one_deal__* tools
+(EndConversation tolerated), the only
 MCP server is one_deal and it is connected, and no plugins are loaded. The first episode runs
 alone; if it is unclean the whole run aborts. An auth or usage-limit message stops the run.
 
@@ -37,7 +39,7 @@ from typing import Callable, Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from one_deal.agent import ABANDONED_SCORE, kickoff, new_usage_totals  # noqa: E402
+from one_deal.agent import ABANDONED_SCORE, kickoff, new_usage_totals, shelf_episode_stats, shelf_scenario_parts  # noqa: E402,E501
 from one_deal.economics import Terms  # noqa: E402
 from one_deal.env import Episode, score_deal  # noqa: E402
 from one_deal.runs import CONFIG, EPISODES, STOP, latest_by_seed, load_records  # noqa: E402
@@ -46,8 +48,34 @@ from one_deal.tools import TOOL_SPECS, call_tool  # noqa: E402
 SERVER_SCRIPT = ROOT / "mcp_server" / "one_deal_mcp.py"
 SERVER_NAME = "one_deal"
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
-TOOL_NAMES = [t["function"]["name"] for t in TOOL_SPECS]
+TOOL_NAMES = [t["function"]["name"] for t in TOOL_SPECS]  # one-deal's
 TOLERATED_TOOLS = ("EndConversation",)
+ENVS = ("one-deal", "shelf")
+# per-environment defaults: a shelf episode has 20 messages plus free calls (the HTTP runner caps
+# it at 200 tool calls), against one-deal's 6
+DEFAULT_MAX_TURNS = {"one-deal": 30, "shelf": 150}
+DEFAULT_EPISODE_TIMEOUT = {"one-deal": 900.0, "shelf": 3600.0}
+
+
+def env_tool_names(env: str) -> list:
+    if env == "shelf":
+        from one_deal.shelf.tools import TOOL_SPECS as SHELF_SPECS
+        return [t["function"]["name"] for t in SHELF_SPECS]
+    return TOOL_NAMES
+
+
+def env_call_tool(env: str):
+    if env == "shelf":
+        from one_deal.shelf.tools import call_tool as shelf_call
+        return shelf_call
+    return call_tool
+
+
+def new_episode(env: str, seed: int):
+    if env == "shelf":
+        from one_deal.shelf.env import ShelfEpisode
+        return ShelfEpisode(seed)
+    return Episode(seed)
 
 # removed from the environment of every claude process (plus every CLAUDE_CODE_* and ANTHROPIC_*
 # variable, and ONE_DEAL_* so the parent's settings cannot reach the MCP server)
@@ -68,6 +96,10 @@ HARNESS_NOTE = ("\n\nHOW THIS SESSION WORKS\n"
                 "Only tool calls reach the brand, and no one reads plain text. If you end your turn without "
                 "calling a tool before the talks have ended, the session ends there and the episode counts as "
                 "abandoned.")
+SHELF_HARNESS_NOTE = ("\n\nHOW THIS SESSION WORKS\n"
+                      "Only tool calls reach the brands, and no one reads plain text. If you end your turn without "
+                      "calling a tool before the shelf has closed, the session ends there and the shelf is closed "
+                      "as if you had called finish.")
 
 
 def _now() -> str:
@@ -76,19 +108,29 @@ def _now() -> str:
 
 # ---------------------------------------------------------------- per-episode inputs
 
-_NAME_RE = re.compile(r"(?<![\w])(" + "|".join(map(re.escape, TOOL_NAMES)) + r")(?![\w])")
+def _name_re(names) -> re.Pattern:
+    return re.compile(r"(?<![\w])(" + "|".join(map(re.escape, names)) + r")(?![\w])")
 
 
-def prefixed(text: str) -> str:
+_NAME_RE = _name_re(TOOL_NAMES)
+
+
+def prefixed(text: str, names=None) -> str:
     """Tool names as the agent sees them: get_status -> mcp__one_deal__get_status."""
-    return _NAME_RE.sub(lambda m: TOOL_PREFIX + m.group(1), text)
+    rx = _NAME_RE if names is None else _name_re(names)
+    return rx.sub(lambda m: TOOL_PREFIX + m.group(1), text)
 
 
-def system_prompt(ep: Episode, harness_note: bool = True) -> str:
+def system_prompt(ep, harness_note: bool = True, env: str = "one-deal") -> str:
+    if env == "shelf":
+        return prefixed(ep.agent_brief(), env_tool_names(env)) + (SHELF_HARNESS_NOTE if harness_note else "")
     return prefixed(ep.agent_brief()) + (HARNESS_NOTE if harness_note else "")
 
 
-def kickoff_text(ep: Episode) -> str:
+def kickoff_text(ep, env: str = "one-deal") -> str:
+    if env == "shelf":
+        from one_deal.shelf.env import kickoff as shelf_kickoff
+        return prefixed(shelf_kickoff(ep), env_tool_names(env))
     return prefixed(kickoff(ep))
 
 
@@ -97,12 +139,15 @@ def default_server_python() -> str:
     return str(venv) if venv.exists() else sys.executable
 
 
-def mcp_config(seed: int, record_path: Path, server_python: str) -> dict:
+def mcp_config(seed: int, record_path: Path, server_python: str, env: str = "one-deal") -> dict:
+    srv_env = {"ONE_DEAL_SEED": str(seed), "ONE_DEAL_RECORD": str(Path(record_path).absolute())}
+    if env != "one-deal":
+        srv_env["ONE_DEAL_ENV"] = env
     return {"mcpServers": {SERVER_NAME: {
         "type": "stdio",
         "command": str(Path(server_python).absolute()),
         "args": [str(SERVER_SCRIPT)],
-        "env": {"ONE_DEAL_SEED": str(seed), "ONE_DEAL_RECORD": str(Path(record_path).absolute())},
+        "env": srv_env,
     }}}
 
 
@@ -136,16 +181,17 @@ def child_env(config_dir: Path, base: Optional[dict] = None) -> dict:
 def prepare_episode(seed: int, a, out: Path) -> dict:
     """Fresh empty temp dir (the claude working directory) holding the system prompt file and the
     MCP config. The server record goes to <out>/server_records/, outside that directory."""
-    ep = Episode(seed)
+    env = getattr(a, "env", "one-deal")
+    ep = new_episode(env, seed)
     workdir = Path(tempfile.mkdtemp(prefix=f"one_deal_s{seed}_")).resolve()
     record_path = (out / "server_records" / f"seed_{seed}.json").absolute()
     sp_path = workdir / "system_prompt.txt"
     cfg_path = workdir / "mcp_config.json"
-    sp = system_prompt(ep, harness_note=not a.no_harness_note)
-    cfg = mcp_config(seed, record_path, a.server_python)
+    sp = system_prompt(ep, harness_note=not a.no_harness_note, env=env)
+    cfg = mcp_config(seed, record_path, a.server_python, env)
     sp_path.write_text(sp)
     cfg_path.write_text(json.dumps(cfg, indent=2))
-    prompt = kickoff_text(ep)
+    prompt = kickoff_text(ep, env)
     cmd = build_command(a.claude_bin, prompt, a.model, cfg_path, sp_path, a.max_turns, a.effort)
     return {"ep": ep, "workdir": workdir, "record_path": record_path, "system_prompt_path": sp_path,
             "mcp_config_path": cfg_path, "system_prompt": sp, "mcp_config": cfg, "prompt": prompt, "cmd": cmd}
@@ -165,8 +211,10 @@ def _is_builtin_plugin(p) -> bool:
     return p.get("path") == "builtin" or (isinstance(src, str) and src.endswith("@builtin"))
 
 
-def check_init(init: Optional[dict], model: str) -> dict:
-    """{"clean": bool, "problems": [...], "tolerated": [...], "notes": [...], "facts": {...}}."""
+def check_init(init: Optional[dict], model: str, tool_names=None) -> dict:
+    """{"clean": bool, "problems": [...], "tolerated": [...], "notes": [...], "facts": {...}}.
+    tool_names: the environment's game tools (default one-deal's)."""
+    tool_names = TOOL_NAMES if tool_names is None else list(tool_names)
     if not isinstance(init, dict):
         return {"clean": False, "problems": ["no system/init event in the stream"], "tolerated": [],
                 "notes": [], "facts": None}
@@ -182,13 +230,13 @@ def check_init(init: Optional[dict], model: str) -> dict:
     seen = set()
     for t in tools:
         name = t if isinstance(t, str) else (t.get("name") if isinstance(t, dict) else repr(t))
-        if isinstance(name, str) and name.startswith(TOOL_PREFIX) and name[len(TOOL_PREFIX):] in TOOL_NAMES:
+        if isinstance(name, str) and name.startswith(TOOL_PREFIX) and name[len(TOOL_PREFIX):] in tool_names:
             seen.add(name[len(TOOL_PREFIX):])
         elif name in TOLERATED_TOOLS:
             tolerated.append(name)
         else:
             problems.append(f"extra tool {name!r}")
-    missing = [t for t in TOOL_NAMES if t not in seen]
+    missing = [t for t in tool_names if t not in seen]
     if missing:
         problems.append(f"game tools missing: {', '.join(missing)}")
     servers = init.get("mcp_servers")
@@ -390,22 +438,29 @@ def _usage(parsed: dict, n_calls: int) -> tuple:
     return tot, {"prompt_tokens": inp + cc + cr, "completion_tokens": out, "total_tokens": inp + cc + cr + out}
 
 
-def _replay_ok(seed: int, calls: list) -> bool:
-    """Replaying the server's call log on a fresh episode gives the same results."""
-    ep = Episode(seed)
+def _replay(seed: int, calls: list, env: str = "one-deal"):
+    """(ok, episode): replay the server's call log on a fresh episode; ok if every result is the same."""
+    ep = new_episode(env, seed)
+    call = env_call_tool(env)
     for c in calls:
         if c.get("internal_error"):
-            return False
-        got = json.loads(json.dumps(call_tool(ep, c.get("name"), c.get("arguments"))))
+            return False, ep
+        got = json.loads(json.dumps(call(ep, c.get("name"), c.get("arguments"))))
         if got != json.loads(json.dumps(c.get("result"))):
-            return False
-    return True
+            return False, ep
+    return True, ep
 
 
-def _text_only_before_end(turns: list, calls: list) -> int:
-    """Assistant turns with no tool call while the talks were still open (the closing summary
-    after the talks ended is not counted). Assumes every tool call in the stream reached the server."""
-    end_at = next((i for i, c in enumerate(calls) if (c.get("result") or {}).get("talks_ended")), None)
+def _replay_ok(seed: int, calls: list, env: str = "one-deal") -> bool:
+    """Replaying the server's call log on a fresh episode gives the same results."""
+    return _replay(seed, calls, env)[0]
+
+
+def _text_only_before_end(turns: list, calls: list, end_key: str = "talks_ended") -> int:
+    """Assistant turns with no tool call while the talks (shelf: the shelf) were still open (the
+    closing summary after the end is not counted). Assumes every tool call in the stream reached
+    the server."""
+    end_at = next((i for i, c in enumerate(calls) if (c.get("result") or {}).get(end_key)), None)
     n_seen, count = 0, 0
     for t in turns:
         if end_at is not None and n_seen > end_at:
@@ -414,6 +469,122 @@ def _text_only_before_end(turns: list, calls: list) -> int:
             count += 1
         n_seen += len(t["tool_uses"])
     return count
+
+
+def _status(proc: dict, parsed: dict, gate: dict, server: Optional[dict], fatal: Optional[str], ended: bool,
+            foreign: list, replay_ok) -> tuple:
+    """(status, reason, error) of one episode; shared by both environments."""
+    res = parsed.get("result")
+    status, reason, error = None, None, None
+    if fatal:
+        status, error = "error", f"auth_or_usage_limit: {fatal}"
+    elif not gate["clean"] and gate["facts"] is not None:
+        status, reason, error = "error", "unclean_harness", "unclean_harness: " + "; ".join(gate["problems"])
+    elif foreign:
+        status, reason, error = "error", "unclean_harness", f"unclean_harness: agent called {', '.join(foreign)}"
+    elif replay_ok is False:
+        status, error = "error", "server record does not replay to the same results"
+    elif proc["timed_out"] and (gate["facts"] is None or server is None):
+        status, error = "error", "timed out before the session started (no init event or no server record)"
+    elif proc["timed_out"]:
+        status, reason = ("done", None) if ended else ("abandoned", "timeout")
+    elif proc.get("killed_for"):
+        status, error = "error", f"killed: {proc['killed_for']}"
+    elif not isinstance(res, dict):
+        status, error = "error", f"no result event (exit code {proc['exit_code']})" + (
+            "; no system/init event" if gate["facts"] is None else "") + (
+            "; no server record" if server is None else "")
+    elif server is None:
+        status, error = "error", "no server record (the MCP server never started or wrote nothing)"
+    elif res.get("subtype") == "error_max_turns":
+        status, reason = ("done", None) if ended else ("abandoned", "max_turns")
+    elif proc["exit_code"] != 0:
+        status, error = "error", f"exit code {proc['exit_code']} (result subtype {res.get('subtype')!r})"
+    elif res.get("is_error"):
+        status, error = "error", f"result is_error (subtype {res.get('subtype')!r}): {str(res.get('result'))[:200]}"
+    elif ended:
+        status = "done"
+    else:
+        status, reason = "abandoned", "agent_stopped"
+    if status == "error" and gate["facts"] is None and proc["stderr"].strip():
+        error += f" | stderr: {proc['stderr'].strip()[-300:]}"
+    return status, reason, error
+
+
+def _harness_fields(proc: dict, parsed: dict, gate: dict, calls: list, turns: list, replay_ok) -> dict:
+    """Driver fields shared by both environments' records."""
+    res = parsed.get("result")
+    stream_uses = [u for t in parsed["turns"] for u in t["tool_uses"]]
+    usage_totals, usage = _usage(parsed, len(turns))
+    return {
+        "stream_tool_uses": len(stream_uses),
+        "stream_tool_errors": sum(r["is_error"] for r in parsed["tool_results"]),
+        "tolerated_tools_used": sorted({u["name"] for u in stream_uses if u["name"] in TOLERATED_TOOLS}),
+        "model_turns": len(turns),
+        "num_turns": res.get("num_turns") if isinstance(res, dict) else None,
+        "api_retries": 0,
+        "usage": usage,
+        "usage_calls": [t["usage"] for t in turns],
+        "usage_totals": usage_totals,
+        "claude_usage": res.get("usage") if isinstance(res, dict) else None,
+        "claude_model_usage": res.get("modelUsage") if isinstance(res, dict) else None,
+        "cost_usd_client_estimate": res.get("total_cost_usd") if isinstance(res, dict) else None,
+        "latency_s": {"total": proc["wall_s"], "model_calls": []},
+        "wall_time_s": proc["wall_s"],
+        "duration_ms": res.get("duration_ms") if isinstance(res, dict) else None,
+        "duration_api_ms": res.get("duration_api_ms") if isinstance(res, dict) else None,
+        "exit_code": proc["exit_code"],
+        "timed_out": proc["timed_out"],
+        "result_subtype": res.get("subtype") if isinstance(res, dict) else None,
+        "result_is_error": res.get("is_error") if isinstance(res, dict) else None,
+        "permission_denials": res.get("permission_denials") if isinstance(res, dict) else None,
+        "replay_consistent": replay_ok,
+        "gate": gate,
+        "calls": calls,
+        "assistant_turns": [{"turn": i + 1, "text": "\n".join(t["text"]),
+                             "tool_uses": [{"name": u["name"], "input": u["input"]} for u in t["tool_uses"]]}
+                            for i, t in enumerate(turns)],
+        "final_result_text": res.get("result") if isinstance(res, dict) else None,
+        "bad_stream_lines": parsed["bad_lines"],
+    }
+
+
+def _foreign_tools(parsed: dict) -> list:
+    stream_uses = [u for t in parsed["turns"] for u in t["tool_uses"]]
+    return sorted({u["name"] for u in stream_uses
+                   if not (isinstance(u["name"], str) and u["name"].startswith(TOOL_PREFIX))
+                   and u["name"] not in TOLERATED_TOOLS})
+
+
+def build_shelf_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, server: Optional[dict],
+                       fatal: Optional[str]) -> dict:
+    """Shelf episode record. The score comes from replaying the server's call log through
+    shelf.tools.call_tool (which must give the same results); when the agent stopped before the
+    shelf closed (agent_stopped, max_turns, timeout) the replayed episode is closed as if it had
+    called finish, so signed deals count, and the record is abandoned with that reason."""
+    turns = [t for t in parsed["turns"] if not t["synthetic"]]
+    calls = (server or {}).get("calls") or []
+    ended = bool(server and server.get("shelf_closed"))
+    replay_ok, ep = _replay(seed, calls, "shelf") if server else (None, new_episode("shelf", seed))
+    status, reason, error = _status(proc, parsed, gate, server, fatal, ended, _foreign_tools(parsed), replay_ok)
+    if status == "abandoned":
+        ep.finish()
+    stats = shelf_episode_stats(ep)
+    if status == "error":
+        sc, outcome = None, "error"
+    else:
+        sc, outcome = stats["score"], ("abandoned" if status == "abandoned" else ep.end_reason)
+    rec = {"seed": seed, "env": "shelf", "model": model, "harness": "claude_code_headless", "status": status,
+           "score": sc, "outcome": outcome, "abandoned": status == "abandoned",
+           "abandon_reason": reason if status == "abandoned" else None,
+           "error_reason": reason if status == "error" else None, "error": error,
+           "shelf_closed": ended, "server_end_reason": (server or {}).get("end_reason")}
+    rec.update({k: v for k, v in stats.items() if k != "score"})
+    rec.update({"tool_calls": dict(ep.tool_calls), "tool_calls_total": len(calls), "tool_errors": ep.tool_errors,
+                "text_only_turns": _text_only_before_end(turns, calls, "shelf_closed")})
+    rec.update(_harness_fields(proc, parsed, gate, calls, turns, replay_ok))
+    rec["scenario"] = shelf_scenario_parts(ep.s)
+    return rec
 
 
 def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, server: Optional[dict],
@@ -547,7 +718,7 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
 
         def on_event(ev):
             if ev.get("type") == "system" and ev.get("subtype") == "init" and "gate" not in gate_box:
-                g = check_init(ev, a.model)
+                g = check_init(ev, a.model, env_tool_names(a.env))
                 gate_box["gate"] = g
                 if not g["clean"]:
                     return "unclean_harness: " + "; ".join(g["problems"])
@@ -559,7 +730,7 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
         (streams / f"seed_{seed}.jsonl").write_text("".join(proc["lines"]))
         (streams / f"seed_{seed}.stderr.txt").write_text(proc["stderr"])
         parsed = parse_stream(proc["lines"])
-        gate = gate_box.get("gate") or check_init(parsed["init"], a.model)
+        gate = gate_box.get("gate") or check_init(parsed["init"], a.model, env_tool_names(a.env))
         if proc["aborted"]:
             return {"record": None, "fatal": None, "gate": gate}
         try:
@@ -567,7 +738,8 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
         except (OSError, json.JSONDecodeError):
             server = None
         fatal = fatal_message(parsed, proc["stderr"])
-        rec = build_record(seed, a.model, proc, parsed, gate, server, fatal)
+        build = build_shelf_record if getattr(a, "env", "one-deal") == "shelf" else build_record
+        rec = build(seed, a.model, proc, parsed, gate, server, fatal)
         rec["effort"] = a.effort
         return {"record": rec, "fatal": fatal, "gate": gate}
     finally:
@@ -609,7 +781,8 @@ def dry_run(a, out: Path, log=print) -> int:
     prep = prepare_episode(a.seed, a, out)
     removed = sorted(k for k in os.environ if k in REMOVED_ENV or k.startswith(REMOVED_PREFIXES))
     log(f"dry run for seed {a.seed}; nothing was run. Files kept in {prep['workdir']}")
-    log(f"model: {a.model}   effort: {a.effort or 'not given (no --effort flag passed)'}")
+    log(f"env: {a.env}   model: {a.model}   effort: {a.effort or 'not given (no --effort flag passed)'}   "
+        f"max turns: {a.max_turns}   episode timeout: {a.episode_timeout:g}s")
     log("")
     log("command (working directory: that temp directory):")
     log(shlex.join(prep["cmd"]))
@@ -629,21 +802,28 @@ def dry_run(a, out: Path, log=print) -> int:
     return 0
 
 
-def settings_clash(out: Path, model: str, effort: Optional[str]) -> Optional[str]:
-    """Why resuming into `out` with this model and effort would mix settings, or None.
-    A config written before --effort existed has no `effort` key: that run passed no flag (null)."""
+def settings_clash(out: Path, model: str, effort: Optional[str], env: str = "one-deal") -> Optional[str]:
+    """Why resuming into `out` with this model, effort and environment would mix settings, or None.
+    A config written before --effort existed has no `effort` key: that run passed no flag (null).
+    A config or record without an `env` key is one-deal's."""
     path = out / CONFIG
     if path.exists():
         try:
             old = json.loads(path.read_text())
         except json.JSONDecodeError:
             return f"{path} is not valid JSON, so the recorded model and effort cannot be checked"
+        if (old.get("env") or "one-deal") != env:
+            return f"{out} was run with --env {old.get('env') or 'one-deal'}, this run asks for --env {env}"
         if old.get("model") != model:
             return f"{out} was run with --model {old.get('model')!r}, this run asks for {model!r}"
         if old.get("effort") != effort:
             return (f"{out} was run with --effort {old.get('effort')!r} (null = flag not passed), "
                     f"this run asks for {effort!r}")
-    models = {r.get("model") for r in load_records(out)}
+    recs = load_records(out)
+    envs = {r.get("env") or "one-deal" for r in recs}
+    if envs - {env}:
+        return f"{out / EPISODES} holds {', '.join(sorted(envs - {env}))} episodes, not --env {env}"
+    models = {r.get("model") for r in recs}
     if models - {model}:
         return f"{out / EPISODES} holds episodes of model(s) {sorted(map(str, models - {model}))}, not {model!r}"
     return None
@@ -661,13 +841,14 @@ def run(a, log=print) -> int:
     if shutil.which(a.claude_bin) is None:
         log(f"claude executable not found: {a.claude_bin}")
         return 2
-    clash = settings_clash(out, a.model, a.effort)
+    clash = settings_clash(out, a.model, a.effort, a.env)
     if clash:
         log(f"refusing to run: {clash}. Use a new --out folder so two settings never mix in one results file.")
         return 2
     out.mkdir(parents=True, exist_ok=True)
     _write_config(out, {
-        "model": a.model, "effort": a.effort, "harness": "claude_code_headless", "claude_bin": a.claude_bin,
+        "env": a.env, "model": a.model, "effort": a.effort, "harness": "claude_code_headless",
+        "claude_bin": a.claude_bin,
         "config_dir": str(a.config_dir), "server_python": a.server_python, "server_script": str(SERVER_SCRIPT),
         "seeds": [seeds[0], seeds[-1]] if seeds else [], "n": len(seeds), "workers": a.workers,
         "max_turns": a.max_turns, "episode_timeout": a.episode_timeout, "deadline_minutes": a.deadline_minutes,
@@ -781,8 +962,12 @@ def parse_args(argv=None):
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"), default=None,
                     help="passed to claude as --effort <level>; when absent no flag is passed (Claude Code's default)")
-    ap.add_argument("--max-turns", type=int, default=30)
-    ap.add_argument("--episode-timeout", type=float, default=900.0, help="seconds per episode")
+    ap.add_argument("--env", choices=ENVS, default="one-deal", help="environment (default one-deal)")
+    ap.add_argument("--max-turns", type=int, default=None,
+                    help=f"default {DEFAULT_MAX_TURNS['one-deal']} (one-deal), {DEFAULT_MAX_TURNS['shelf']} (shelf)")
+    ap.add_argument("--episode-timeout", type=float, default=None,
+                    help=f"seconds per episode; default {DEFAULT_EPISODE_TIMEOUT['one-deal']:g} (one-deal), "
+                         f"{DEFAULT_EPISODE_TIMEOUT['shelf']:g} (shelf)")
     ap.add_argument("--deadline-minutes", type=float, default=120.0)
     ap.add_argument("--claude-bin", default="claude")
     ap.add_argument("--server-python", default=None,
@@ -795,6 +980,10 @@ def parse_args(argv=None):
     a = ap.parse_args(argv)
     a.config_dir = Path(a.config_dir).expanduser().absolute()
     a.server_python = a.server_python or default_server_python()
+    if a.max_turns is None:
+        a.max_turns = DEFAULT_MAX_TURNS[a.env]
+    if a.episode_timeout is None:
+        a.episode_timeout = DEFAULT_EPISODE_TIMEOUT[a.env]
     return a
 
 
