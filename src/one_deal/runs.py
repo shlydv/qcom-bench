@@ -60,9 +60,31 @@ def record_env(r: dict) -> str:
     return r.get("env") or DEFAULT_ENV
 
 
-def env_clash(out, env: str) -> Optional[str]:
+def styles_clash(out, styles) -> Optional[str]:
+    """Why running the styles environment with this style filter into `out` would mix filters,
+    or None. `styles` is a canonical tuple or None (all five); a run's filter is in its config."""
+    out = Path(out)
+    cfg_path = out / CONFIG
+    if cfg_path.exists():
+        try:
+            old = json.loads(cfg_path.read_text())
+        except json.JSONDecodeError:
+            old = {}
+        if "styles" in old and (tuple(old["styles"]) if old["styles"] else None) != styles:
+            return (f"{out} was run with --styles {','.join(old['styles']) if old['styles'] else '(all)'}, "
+                    f"this run asks for --styles {','.join(styles) if styles else '(all)'}")
+    if styles:
+        seen = {(r.get("scenario") or {}).get("hidden", {}).get("style") for r in load_records(out)}
+        stray = sorted(x for x in seen - {None} if x not in styles)
+        if stray:
+            return f"{out / EPISODES} holds episodes of style(s) {', '.join(stray)}, outside --styles"
+    return None
+
+
+def env_clash(out, env: str, styles=None) -> Optional[str]:
     """Why running `env` into run folder `out` would mix environments, or None. A config or
-    record without an `env` field is one-deal's (written before the shelf existed)."""
+    record without an `env` field is one-deal's (written before the shelf existed). For the styles
+    environment a different style filter than the run's own is a clash too."""
     out = Path(out)
     cfg_path = out / CONFIG
     if cfg_path.exists():
@@ -76,6 +98,8 @@ def env_clash(out, env: str) -> Optional[str]:
     envs = {record_env(r) for r in load_records(out)}
     if envs - {env}:
         return f"{out / EPISODES} holds {', '.join(sorted(envs - {env}))} episodes, not {env}"
+    if env == "styles":
+        return styles_clash(out, styles)
     return None
 
 
@@ -83,7 +107,7 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
              deadline_minutes: Optional[float] = 120, model_name: Optional[str] = None,
              config: Optional[dict] = None, retry_errors: bool = False, max_tool_calls: Optional[int] = None,
              secret: Optional[str] = None, log: Callable[[str], None] = print, env: str = DEFAULT_ENV,
-             episode_timeout: Optional[float] = None) -> dict:
+             episode_timeout: Optional[float] = None, styles=None) -> dict:
     """Programmatic entry point (the CLI `run` command is a thin wrapper).
 
     client: any object with `complete(messages, tools) -> dict` (see agent.ChatClient), shared
@@ -100,11 +124,18 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
         raised (before anything is written) if <out_dir> holds another environment's run.
     max_tool_calls: default 40 for one-deal, 200 for the shelf. episode_timeout: seconds per
         episode (default none; see agent.run_episode).
+    styles: (env "styles" only) the styles to draw from, e.g. ("reciprocator", "deadline"); None = all
+        five. It is stored in the run config, and a resume with another value is refused.
     Returns {"written", "errors", "stopped", "skipped"}."""
     check_env(env)
+    if styles is not None and env != "styles":
+        raise ValueError("styles can only be given with env='styles'")
+    if env == "styles":
+        from .styles.scenario import check_styles
+        styles = check_styles(styles)
     if max_tool_calls is None:
-        max_tool_calls = DEFAULT_MAX_TOOL_CALLS[env]
-    clash = env_clash(out_dir, env)
+        max_tool_calls = DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
+    clash = env_clash(out_dir, env, styles)
     if clash:
         raise EnvMismatch(f"refusing to run: {clash}. Use a new run folder.")
     if hasattr(client, "complete"):
@@ -121,6 +152,8 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
                    "workers": workers, "deadline_minutes": deadline_minutes, "max_tool_calls": max_tool_calls})
     if episode_timeout is not None:
         config["episode_timeout"] = episode_timeout
+    if env == "styles":
+        config["styles"] = list(styles) if styles else None
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     cfg_path = out / CONFIG
@@ -154,7 +187,7 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
     def job(sd):
         try:
             return run_episode(client_factory(sd), sd, model=model, max_tool_calls=max_tool_calls, env=env,
-                               episode_timeout=episode_timeout)
+                               episode_timeout=episode_timeout, styles=styles)
         except Exception as e:  # pragma: no cover - run_episode already catches client errors
             rec = {"seed": sd, "model": model, "status": "error", "score": None, "outcome": "error",
                    "error": f"runner failure: {type(e).__name__}: {e}"}
@@ -336,6 +369,7 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
     if envs == ["shelf"]:
         return shelf_report(run_dir, recs, with_baselines, price_in_miss=price_in_miss,
                             price_in_hit=price_in_hit, price_out=price_out)
+    is_styles = envs == ["styles"]
     latest = latest_by_seed(recs)
     dup = len(recs) - len(latest)
     allr = [latest[k] for k in sorted(latest)]
@@ -345,7 +379,7 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
     tok = token_lines(recs, price_in_miss, price_in_hit, price_out,
                       n_errored=sum(r.get("status") == "error" for r in recs), n_superseded=dup)
     L = []
-    L.append(f"run: {run_dir}   model: {', '.join(models)}")
+    L.append(f"run: {run_dir}{'   env: styles' if is_styles else ''}   model: {', '.join(models)}")
     L.append(f"episodes: {len(allr)} seeds ({len(ok)} scored, {len(errs)} errored and excluded from "
              f"every score statistic{f'; {dup} superseded lines ignored' if dup else ''})")
     if not ok:
@@ -370,6 +404,8 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
         fc.setdefault(r["scenario"]["hidden"]["forecast"], []).append(r["score"])
     L.append("by brand forecast: " + "   ".join(
         f"{k} {_mean(fc.get(k, [])):.3f} (n={len(fc.get(k, []))})" for k in ("optimistic", "pessimistic", "near")))
+    if is_styles:
+        L.extend(style_lines(ok))
     L.append(f"stall share (>=1 stalled proposal): {_pct(sum(r['stalls'] > 0 for r in ok), n)}   "
              f"repeated-limit share: {_pct(sum(r.get('repeated_limits', 0) > 0 for r in ok), n)}")
     calls = sum(r["tool_calls_total"] for r in ok)
@@ -405,12 +441,49 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
         L.append(f"scripted baselines on the same {len(seeds)} seeds (step_action, no tools):")
         L.append(f"  {'baseline':<15}{'mean':>7}{'median':>8}{'deal%':>8}{'>=' + format(pass_at, 'g'):>8}"
                  f"{'>=0.95':>8}{'<=0':>8}")
-        for name, s2, d in baseline_rows(seeds, pass_at):
+        rows = baseline_rows(seeds, pass_at) if not is_styles else styles_baseline_rows(seeds, run_dir)
+        for name, s2, d in rows:
             m = len(s2)
             L.append(f"  {name:<15}{_mean(s2):>7.3f}{statistics.median(s2):>8.3f}{_pct(d, m):>8}"
                      f"{_pct(sum(x >= pass_at for x in s2), m):>8}{_pct(sum(x >= 0.95 for x in s2), m):>8}"
                      f"{_pct(sum(x <= 0 for x in s2), m):>8}")
     return "\n".join(L)
+
+
+def style_lines(ok: list) -> list:
+    """Styles environment: mean score by hidden style (scored episodes, deal and no-deal instances)."""
+    from .styles.scenario import STYLES
+    by = {}
+    for r in ok:
+        st = r["scenario"]["hidden"].get("style")
+        by.setdefault(st, []).append(r)
+    cells = []
+    for st in STYLES:
+        rs = by.get(st, [])
+        di = [r["score"] for r in rs if r["scenario"]["hidden"]["best_gain"] > 0]
+        cells.append(f"{st} {_mean([r['score'] for r in rs]):.3f} (n={len(rs)}, deal inst {_mean(di):.3f})")
+    return ["mean score by style: " + "   ".join(cells)]
+
+
+def styles_baseline_rows(seeds: list, run_dir) -> list:
+    """Scripted baselines on the styled scenarios of `seeds`, with the run's style filter."""
+    from .styles.baselines import STYLE_PLAYERS
+    from .styles.env import StyledEpisode
+    from .styles.scenario import generate_styled
+    try:
+        filt = json.loads((Path(run_dir) / CONFIG).read_text()).get("styles")
+    except (OSError, json.JSONDecodeError):
+        filt = None
+    scen = [generate_styled(sd, filt) for sd in seeds]
+    rows = []
+    for name, fn in STYLE_PLAYERS.items():
+        scores, deals = [], 0
+        for s in scen:
+            ep = fn(StyledEpisode(s))
+            scores.append(ep.score())
+            deals += ep.deal is not None
+        rows.append((name, scores, deals))
+    return rows
 
 
 # ---------------------------------------------------------------- shelf report

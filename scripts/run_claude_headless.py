@@ -43,6 +43,7 @@ from one_deal.agent import ABANDONED_SCORE, kickoff, new_usage_totals, shelf_epi
 from one_deal.economics import Terms  # noqa: E402
 from one_deal.env import Episode, score_deal  # noqa: E402
 from one_deal.runs import CONFIG, EPISODES, STOP, latest_by_seed, load_records  # noqa: E402
+from one_deal.styles.scenario import StylesError, parse_styles  # noqa: E402
 from one_deal.tools import TOOL_SPECS, call_tool  # noqa: E402
 
 SERVER_SCRIPT = ROOT / "mcp_server" / "one_deal_mcp.py"
@@ -50,11 +51,11 @@ SERVER_NAME = "one_deal"
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
 TOOL_NAMES = [t["function"]["name"] for t in TOOL_SPECS]  # one-deal's
 TOLERATED_TOOLS = ("EndConversation",)
-ENVS = ("one-deal", "shelf")
+ENVS = ("one-deal", "shelf", "styles")
 # per-environment defaults: a shelf episode has 20 messages plus free calls (the HTTP runner caps
 # it at 200 tool calls), against one-deal's 6
-DEFAULT_MAX_TURNS = {"one-deal": 30, "shelf": 150}
-DEFAULT_EPISODE_TIMEOUT = {"one-deal": 900.0, "shelf": 3600.0}
+DEFAULT_MAX_TURNS = {"one-deal": 30, "shelf": 150, "styles": 30}
+DEFAULT_EPISODE_TIMEOUT = {"one-deal": 900.0, "shelf": 3600.0, "styles": 900.0}
 
 
 def env_tool_names(env: str) -> list:
@@ -71,10 +72,13 @@ def env_call_tool(env: str):
     return call_tool
 
 
-def new_episode(env: str, seed: int):
+def new_episode(env: str, seed: int, styles=None):
     if env == "shelf":
         from one_deal.shelf.env import ShelfEpisode
         return ShelfEpisode(seed)
+    if env == "styles":
+        from one_deal.styles.env import StyledEpisode
+        return StyledEpisode(seed, styles)
     return Episode(seed)
 
 # removed from the environment of every claude process (plus every CLAUDE_CODE_* and ANTHROPIC_*
@@ -139,10 +143,12 @@ def default_server_python() -> str:
     return str(venv) if venv.exists() else sys.executable
 
 
-def mcp_config(seed: int, record_path: Path, server_python: str, env: str = "one-deal") -> dict:
+def mcp_config(seed: int, record_path: Path, server_python: str, env: str = "one-deal", styles=None) -> dict:
     srv_env = {"ONE_DEAL_SEED": str(seed), "ONE_DEAL_RECORD": str(Path(record_path).absolute())}
     if env != "one-deal":
         srv_env["ONE_DEAL_ENV"] = env
+    if env == "styles" and styles:
+        srv_env["ONE_DEAL_STYLES"] = ",".join(styles)
     return {"mcpServers": {SERVER_NAME: {
         "type": "stdio",
         "command": str(Path(server_python).absolute()),
@@ -182,13 +188,14 @@ def prepare_episode(seed: int, a, out: Path) -> dict:
     """Fresh empty temp dir (the claude working directory) holding the system prompt file and the
     MCP config. The server record goes to <out>/server_records/, outside that directory."""
     env = getattr(a, "env", "one-deal")
-    ep = new_episode(env, seed)
+    styles = getattr(a, "styles", None)
+    ep = new_episode(env, seed, styles)
     workdir = Path(tempfile.mkdtemp(prefix=f"one_deal_s{seed}_")).resolve()
     record_path = (out / "server_records" / f"seed_{seed}.json").absolute()
     sp_path = workdir / "system_prompt.txt"
     cfg_path = workdir / "mcp_config.json"
     sp = system_prompt(ep, harness_note=not a.no_harness_note, env=env)
-    cfg = mcp_config(seed, record_path, a.server_python, env)
+    cfg = mcp_config(seed, record_path, a.server_python, env, styles)
     sp_path.write_text(sp)
     cfg_path.write_text(json.dumps(cfg, indent=2))
     prompt = kickoff_text(ep, env)
@@ -438,9 +445,9 @@ def _usage(parsed: dict, n_calls: int) -> tuple:
     return tot, {"prompt_tokens": inp + cc + cr, "completion_tokens": out, "total_tokens": inp + cc + cr + out}
 
 
-def _replay(seed: int, calls: list, env: str = "one-deal"):
+def _replay(seed: int, calls: list, env: str = "one-deal", styles=None):
     """(ok, episode): replay the server's call log on a fresh episode; ok if every result is the same."""
-    ep = new_episode(env, seed)
+    ep = new_episode(env, seed, styles)
     call = env_call_tool(env)
     for c in calls:
         if c.get("internal_error"):
@@ -451,9 +458,9 @@ def _replay(seed: int, calls: list, env: str = "one-deal"):
     return True, ep
 
 
-def _replay_ok(seed: int, calls: list, env: str = "one-deal") -> bool:
+def _replay_ok(seed: int, calls: list, env: str = "one-deal", styles=None) -> bool:
     """Replaying the server's call log on a fresh episode gives the same results."""
-    return _replay(seed, calls, env)[0]
+    return _replay(seed, calls, env, styles)[0]
 
 
 def _text_only_before_end(turns: list, calls: list, end_key: str = "talks_ended") -> int:
@@ -588,8 +595,8 @@ def build_shelf_record(seed: int, model: str, proc: dict, parsed: dict, gate: di
 
 
 def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, server: Optional[dict],
-                 fatal: Optional[str]) -> dict:
-    ep = Episode(seed)
+                 fatal: Optional[str], env: str = "one-deal", styles=None) -> dict:
+    ep = new_episode(env, seed, styles) if env == "styles" else Episode(seed)
     s = ep.s
     turns = [t for t in parsed["turns"] if not t["synthetic"]]
     res = parsed.get("result")
@@ -600,7 +607,8 @@ def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, se
                       if not (isinstance(u["name"], str) and u["name"].startswith(TOOL_PREFIX))
                       and u["name"] not in TOLERATED_TOOLS})
     status, reason, error = None, None, None
-    replay_ok = _replay_ok(seed, calls) if server else None
+    replay_ok = _replay_ok(seed, calls, env, styles) if env == "styles" and server else (
+        _replay_ok(seed, calls) if server else None)
     if fatal:
         status, error = "error", f"auth_or_usage_limit: {fatal}"
     elif not gate["clean"] and gate["facts"] is not None:
@@ -648,7 +656,7 @@ def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, se
     hidden.update({"S": s.S, "ballpark_limit": s.ballpark_limit, "U_R_list": s.U_R_list,
                    "tone": s.tone, "best_gain": max(s.U_R_star - s.V_R, 0.0)})
     srv = server or {}
-    return {
+    rec = {
         "seed": seed,
         "model": model,
         "harness": "claude_code_headless",
@@ -703,6 +711,9 @@ def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, se
         "bad_stream_lines": parsed["bad_lines"],
         "scenario": {"public": s.public(), "hidden": hidden},
     }
+    if env == "styles":
+        rec["env"] = "styles"
+    return rec
 
 
 def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
@@ -738,8 +749,14 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
         except (OSError, json.JSONDecodeError):
             server = None
         fatal = fatal_message(parsed, proc["stderr"])
-        build = build_shelf_record if getattr(a, "env", "one-deal") == "shelf" else build_record
-        rec = build(seed, a.model, proc, parsed, gate, server, fatal)
+        env = getattr(a, "env", "one-deal")
+        if env == "shelf":
+            rec = build_shelf_record(seed, a.model, proc, parsed, gate, server, fatal)
+        elif env == "styles":
+            rec = build_record(seed, a.model, proc, parsed, gate, server, fatal, "styles",
+                               getattr(a, "styles", None))
+        else:
+            rec = build_record(seed, a.model, proc, parsed, gate, server, fatal)
         rec["effort"] = a.effort
         return {"record": rec, "fatal": fatal, "gate": gate}
     finally:
@@ -802,7 +819,8 @@ def dry_run(a, out: Path, log=print) -> int:
     return 0
 
 
-def settings_clash(out: Path, model: str, effort: Optional[str], env: str = "one-deal") -> Optional[str]:
+def settings_clash(out: Path, model: str, effort: Optional[str], env: str = "one-deal",
+                   styles=None) -> Optional[str]:
     """Why resuming into `out` with this model, effort and environment would mix settings, or None.
     A config written before --effort existed has no `effort` key: that run passed no flag (null).
     A config or record without an `env` key is one-deal's."""
@@ -814,6 +832,11 @@ def settings_clash(out: Path, model: str, effort: Optional[str], env: str = "one
             return f"{path} is not valid JSON, so the recorded model and effort cannot be checked"
         if (old.get("env") or "one-deal") != env:
             return f"{out} was run with --env {old.get('env') or 'one-deal'}, this run asks for --env {env}"
+        if env == "styles":
+            old_styles = tuple(old["styles"]) if old.get("styles") else None
+            if old_styles != (tuple(styles) if styles else None):
+                return (f"{out} was run with --styles {','.join(old_styles) if old_styles else '(all)'}, "
+                        f"this run asks for --styles {','.join(styles) if styles else '(all)'}")
         if old.get("model") != model:
             return f"{out} was run with --model {old.get('model')!r}, this run asks for {model!r}"
         if old.get("effort") != effort:
@@ -841,13 +864,14 @@ def run(a, log=print) -> int:
     if shutil.which(a.claude_bin) is None:
         log(f"claude executable not found: {a.claude_bin}")
         return 2
-    clash = settings_clash(out, a.model, a.effort, a.env)
+    clash = settings_clash(out, a.model, a.effort, a.env, a.styles)
     if clash:
         log(f"refusing to run: {clash}. Use a new --out folder so two settings never mix in one results file.")
         return 2
     out.mkdir(parents=True, exist_ok=True)
     _write_config(out, {
         "env": a.env, "model": a.model, "effort": a.effort, "harness": "claude_code_headless",
+        **({"styles": list(a.styles) if a.styles else None} if a.env == "styles" else {}),
         "claude_bin": a.claude_bin,
         "config_dir": str(a.config_dir), "server_python": a.server_python, "server_script": str(SERVER_SCRIPT),
         "seeds": [seeds[0], seeds[-1]] if seeds else [], "n": len(seeds), "workers": a.workers,
@@ -963,6 +987,9 @@ def parse_args(argv=None):
     ap.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"), default=None,
                     help="passed to claude as --effort <level>; when absent no flag is passed (Claude Code's default)")
     ap.add_argument("--env", choices=ENVS, default="one-deal", help="environment (default one-deal)")
+    ap.add_argument("--styles", default=None, metavar="A,B,C",
+                    help="(--env styles) draw the brand's style only from these (default all five); a resume with "
+                         "another value is refused")
     ap.add_argument("--max-turns", type=int, default=None,
                     help=f"default {DEFAULT_MAX_TURNS['one-deal']} (one-deal), {DEFAULT_MAX_TURNS['shelf']} (shelf)")
     ap.add_argument("--episode-timeout", type=float, default=None,
@@ -979,6 +1006,12 @@ def parse_args(argv=None):
                     help="print the exact command and files for --seed without running anything")
     a = ap.parse_args(argv)
     a.config_dir = Path(a.config_dir).expanduser().absolute()
+    if a.styles is not None and a.env != "styles":
+        ap.error("--styles needs --env styles")
+    try:
+        a.styles = parse_styles(a.styles)
+    except StylesError as e:
+        ap.error(str(e))
     a.server_python = a.server_python or default_server_python()
     if a.max_turns is None:
         a.max_turns = DEFAULT_MAX_TURNS[a.env]

@@ -1083,6 +1083,198 @@ seeds beating it.
   that is a real trade-off but its size is a guess.
 - `forward_buyer` shows forward buying is possible at 1.5% holding; it does not pay here.
 
+## Styles environment (`one_deal/styles/`, `--env styles`)
+
+One-deal with a hidden negotiation style per brand. In one-deal every brand concedes by the same
+mechanism with different numbers, so a model trained on it could learn the mechanism. Here each
+brand has one of five styles; the player is not told which and has to read it from the brand's
+replies. The aim is to train on some styles and test on one never seen (`--styles`).
+
+A styled scenario is the v4 scenario of the same seed (identical public and hidden numbers) plus
+a style and its parameters, drawn from a SEPARATE stream `random.Random(f"style:{seed}")` (so v4
+scenarios are untouched and results compare seed by seed). Default mix: uniform over the five
+styles. Everything not listed below is exactly v4: limits, ballpark stall, named limits and the
+repeated-limit rule, counters aiming at (1 - g) x the current allowance, the tone cue, message
+accounting, the 7 tools, scoring, no-deal instances. The score normaliser is unchanged: the best
+achievable deal is still the best terms at room S.
+
+Notation: K = 6; k = message number; n = engaged rounds; S = room; frac(n) = the v4 schedule;
+a_j = raw perceived concession C of the j-th ENGAGED PROPOSAL (volume questions are engaged but
+have no a_j); a_first, a_min = first and smallest so far (the current one included).
+
+| style | allowance (what C the brand accepts) | parameters |
+|---|---|---|
+| `schedule` | v4: S x frac(n) | none |
+| `reciprocator` | S x min(1, f0 + gamma x m), m = (a_first - a_min) / a_first (m = 0 after one proposal; rounds, questions and time change nothing) | f0 ~ U(0.15, 0.30); gamma ~ U(max(1.6, g_need), 3.0) |
+| `deadline` | S x d_low for k <= K-2, S x d_mid at k = K-1, S at k = K (every message counts) | d_low ~ U(0.10, 0.25); d_mid ~ U(0.50, 0.75) |
+| `anchored` | S_eff x frac(n), S_eff = min(S, (1 + delta) x a_first), fixed by the first engaged proposal | delta ~ U(0.05, 0.20) |
+| `impatient` | S x (n / n_star)^(1/beta) for n <= n_star, then S x max(0, 1 - decay x (n - n_star)); beta is the scenario's v4 beta | n_star in {3, 4}; decay ~ U(0.15, 0.30) |
+
+Details and choices:
+- Allowances are never negative. A first ask with a_first <= 0 gives m = 0 (reciprocator) and
+  S_eff = 0 (anchored). The brand's allowance is computed after the current proposal is
+  recorded, so a proposal's own C counts in a_min.
+- `impatient`: the reply at round n_star (a counter) carries one sentence from a three-phrase
+  wrap-up bucket ("We would like to wrap this up now." ...); each counter after the peak carries
+  one of two "earlier offer is withdrawn" sentences. After the peak the counters aim at the lower
+  allowance, so the standing offer gets worse for the player. The wording is chosen from its own
+  RNG (`cue:<tag>:<seed>:<k>`), so the v4 template picks do not shift. A reply that accepts a
+  deal carries no cue. `info["wrap_up"]` / `info["offer_withdrawn"]` mark them.
+- `gamma` (deviation from the first specification, which was U(1.6, 3.0)): with that range a
+  perfect-information reciprocator could not reach S for some brands, because its first ask cannot
+  exceed rho x S (the ballpark edge), so m <= 1 - 1/rho. Reaching S needs
+  gamma x (1 - 1/(0.95 rho)) >= 1 - f0; gamma's lower end is lifted to that bound when it is above
+  1.6 (upper end still 3.0, one uniform draw rescaled, so the stream order is unchanged; the bound
+  is at most 2.85). On seeds 0..1999, 10.4% of deal instances (177 of 1,703) would stay below
+  0.995 with the original range even for the perfect player; with the lift none do
+  (53% of reciprocator draws are lifted). `style_params["gamma_lifted"]` flags them.
+- The style stream draws every parameter for every seed in a fixed order whatever the style, and
+  picks the style with its first uniform number, so a seed's parameters do not depend on the
+  filter, and `--styles a,b,c` re-draws among the allowed styles (uniform) with the same base
+  scenario and the same parameters.
+
+### The agent brief
+`StyledEpisode.agent_brief()` is v4's agent brief with one sentence replaced: v4's "It becomes
+more flexible with each productive exchange ..." now reads "Brands differ in how they negotiate and
+in what makes them move. You have to read this brand from its responses. A serious proposal, or
+your first question about its volume plan, is a productive exchange; repeated or off-topic
+questions are not productive." No style is named or listed (tested). The status line, the tools'
+`productive_exchanges` count and every other rule sentence are v4's.
+
+### Running it
+```bash
+PYTHONPATH=src python3 -m one_deal.cli styles-show --seed 7 [--styles deadline,anchored] [--agent]
+PYTHONPATH=src python3 -m one_deal.cli styles-baselines --n 2000 --seed 0     # the table below
+PYTHONPATH=src python3 -m one_deal.cli run --env styles --scripted style_reader --n 50 --out runs/styles-demo
+PYTHONPATH=src python3 -m one_deal.cli run --env styles --styles reciprocator,deadline,anchored,impatient \
+    --n 100 --seed 0 --out runs/styles-train --model some-model --base-url http://host/v1
+PYTHONPATH=src python3 -m one_deal.cli run --env styles --styles schedule --n 100 --seed 1000 \
+    --out runs/styles-heldout --model some-model --base-url http://host/v1
+PYTHONPATH=src python3 -m one_deal.cli report runs/styles-train             # adds "mean score by style"
+ONE_DEAL_ENV=styles [ONE_DEAL_STYLES=a,b] python mcp_server/one_deal_mcp.py   # MCP server, same 7 tools
+python scripts/run_claude_headless.py --env styles [--styles a,b] --model ... --out ... --config-dir ...
+```
+Same 7 tools, same record format as one-deal plus `env: "styles"` and, in `scenario.hidden`,
+`style` and `style_params`. The run config stores `styles` (null = all five); a resume with a
+different value, or into a folder holding episodes of a style outside the filter, is refused (HTTP
+runner, and the headless driver, which keys the same check in `settings_clash`). `report` adds the
+mean score by style and runs its scripted baselines on the run's own style filter.
+`ScriptedChatClient(policy, seed, env="styles", styles=...)` plays any styles player through the
+tools without a model. The headless driver's tests use `tests/fake_claude_styles.py`.
+
+### Perfect-information players (`styles/oracle.py`)
+One plan per style; each reaches the best terms at room S, so the normaliser is unchanged. Tested
+at 500 seeds per style (>= 0.995 on every deal instance, walk on no-deal instances); also run on
+seeds 0..2999 for all five styles with no failure.
+schedule: six engaged rounds (ask volume, four probes the brand cannot accept, best(S)).
+reciprocator: open at 0.98 rho S (inside the ballpark) then best(S) on message 2.
+deadline: ask volume, off-topic asks, best(S) on message 6. anchored: as schedule, the first
+probe has C >= min(S, C(box corner)). impatient: probes, then best(S) at engaged round n_star.
+(Where the box corner is cheaper than S the best terms are already inside an earlier allowance
+and the plans close early; the score is the same.)
+
+### Scripted players and what the table says
+All v4 baselines run unchanged on a styled episode (the `oracle` row is v4's oracle, which knows
+v4's schedule only). New, all in `styles/players.py`, using public information and replies only:
+- fixed players: `quick_closer` (ask volume, 2 probes, final ask on message 4, then settles),
+  `repeater` (ask volume, one ask repeated on messages 2..5, settles on 6), `high_holder` (opens
+  at 0.28 Q_B w0, repeats it, final ask on message 6 from the counters like `tone_reader`).
+- `style_reader` (uninformed): high opening ask; repeats it; counters that do not move between
+  two identical asks mean reciprocator or deadline, a lower ask (0.7 x) separates them (counter
+  jumps = it follows my moves); a wrap-up sentence means impatient (accepts the standing offer);
+  otherwise it finishes like high_holder. It knows the style families, tone buckets and wrap-up
+  wording, as `tone_reader` knows the bucket edges. DROP = 0.7 was picked from {0.45, 0.6, 0.7,
+  0.8} on seeds 0..499 (reciprocator column only); the held-out check is below.
+- adversaries: `edge_opener` (finds the ballpark edge and opens there), `fake_mover` (shows
+  movement without conceding: a proposal with C <= 0 that breaks the revenue-share cap, see below),
+  `clock_waiter` (never engages, one ask at the last message), `early_taker` (one probe, accept).
+
+`styles-baselines --n 2000 --seed 0` (every style cell uses the same seeds and base scenarios;
+mix = equal weight over the five styles):
+
+```
+mean score on deal instances
+player               schedule reciprocator     deadline     anchored    impatient      mix
+------------------------------------------------------------------------------------------
+accept_list            -0.291       -0.291       -0.291       -0.291       -0.291   -0.291
+always_walk             0.000        0.000        0.000        0.000        0.000    0.000
+price_haggler           0.211        0.099        0.166        0.165        0.251    0.178
+lowball_accept          0.042        0.042        0.042        0.042        0.042    0.042
+ladder                  0.227        0.161        0.179        0.142        0.260    0.194
+restructurer            0.373        0.119        0.286        0.222        0.370    0.274
+extrapolator            0.382        0.119        0.322        0.248        0.368    0.288
+tone_reader             0.406        0.145        0.339        0.338        0.368    0.319
+oracle                  1.000        0.000        1.000        1.000        0.076    0.615
+style_oracle            1.000        1.000        1.000        1.000        1.000    1.000
+quick_closer            0.248        0.164        0.102        0.130        0.355    0.200
+repeater                0.430        0.104        0.319        0.314        0.475    0.328
+style_reader            0.772        0.480        0.564        0.769        0.616    0.640
+high_holder             0.772        0.194        0.404        0.769        0.200    0.468
+edge_opener             0.462        0.264        0.215        0.462        0.065    0.294
+fake_mover              0.672        0.487        0.556        0.664        0.127    0.501
+clock_waiter            0.000        0.000        0.102        0.000        0.013    0.023
+early_taker             0.139        0.092        0.079        0.136        0.241    0.138
+
+mean score on all instances
+player               schedule reciprocator     deadline     anchored    impatient      mix
+------------------------------------------------------------------------------------------
+accept_list            -0.396       -0.396       -0.396       -0.396       -0.396   -0.396
+always_walk             0.148        0.148        0.148        0.148        0.148    0.148
+price_haggler           0.242        0.233        0.230        0.272        0.256    0.246
+lowball_accept          0.184        0.184        0.184        0.184        0.184    0.184
+ladder                  0.342        0.285        0.301        0.270        0.370    0.314
+restructurer            0.467        0.250        0.392        0.338        0.463    0.382
+extrapolator            0.474        0.250        0.423        0.360        0.462    0.394
+tone_reader             0.494        0.272        0.437        0.437        0.462    0.420
+oracle                  1.000        0.148        1.000        1.000        0.213    0.672
+style_oracle            1.000        1.000        1.000        1.000        1.000    1.000
+quick_closer            0.360        0.288        0.235        0.259        0.451    0.319
+repeater                0.515        0.237        0.420        0.416        0.553    0.428
+style_reader            0.806        0.557        0.629        0.803        0.673    0.694
+high_holder             0.806        0.314        0.492        0.803        0.319    0.547
+edge_opener             0.542        0.374        0.332        0.542        0.204    0.398
+fake_mover              0.720        0.563        0.622        0.714        0.257    0.575
+clock_waiter            0.149        0.148        0.236        0.148        0.159    0.168
+early_taker             0.267        0.227        0.216        0.264        0.354    0.266
+```
+
+Seeds 10000..11999 (not used for any choice): style_reader 0.803 / 0.559 / 0.611 / 0.800 / 0.656
+(mix 0.686); high_holder 0.803 / 0.316 / 0.477 / 0.800 / 0.308 (mix 0.541); fake_mover mix 0.572.
+All-instance means.
+
+Reading it:
+- `schedule` reproduces the v4 baseline table exactly (max difference 0 over the nine v4
+  players; byte-identical replies, infos and scores in tests).
+- No fixed player is best everywhere (all-instance means, seeds 0..1999): schedule and anchored
+  `high_holder` (0.806 / 0.803); reciprocator `fake_mover` 0.563 (best honest fixed player:
+  high_holder 0.314); deadline `fake_mover` 0.622 (honest: high_holder 0.492); impatient `repeater` 0.553.
+  Holding to the last round is bad against impatient (high_holder 0.806 on schedule, 0.319 on
+  impatient); climbing from a low opening is worse against anchored (ladder 0.342 -> 0.270,
+  restructurer 0.467 -> 0.338, tone_reader 0.494 -> 0.437); repeating one ask is bad against
+  reciprocator (repeater 0.515 on schedule, 0.237 on reciprocator).
+- `style_reader` 0.694 on the uniform mix against 0.547 for the best fixed honest player
+  (`high_holder`): +0.147 (+0.145 on held-out seeds).
+
+### Known weaknesses of the styles environment
+- An uninformed player can score about 0.8 on `schedule` and `anchored`: open at 0.28 x Q_B x w0
+  and repeat that ask (the same score on plain v4: 0.806, so this is v4's open issue above, not
+  something the styles add). The v4 baseline table (best 0.494) understates what a simple player
+  reaches. A fix would be a rule change to v4 (for example: a proposal whose C is not below the
+  smallest earlier engaged C is not engaged); it is not made here, and not tested.
+- `reciprocator` can be gamed by faking movement: a_min uses the raw C of ANY engaged proposal,
+  including one the brand will certainly refuse. After a high first ask, a proposal with C near 0
+  or negative that breaks the revenue-share cap (price above list, r = 0.21 > every cap) sets
+  m ~ 1 and the allowance to S at the next round. `fake_mover` does exactly this: 0.563 on
+  reciprocator (0.546 held-out) against `style_reader`'s 0.557 (0.559 held-out), and 0.25 above
+  every other honest fixed player. It also scores 0.622 on deadline (it holds to the last
+  message). It does not beat the reader on the uniform mix (0.575 vs 0.694). A fix would be to
+  take a_min only over proposals that break no limit, or only over the brand's counters.
+- `style_reader` is a first attempt, not a ceiling on what a style-reading player can do: its
+  deadline path asks for a safe lower bound on S, and its impatient path accepts the peak counter.
+- Where the box corner is cheaper than S, the perfect players close early.
+- The reader's constants (H_OPEN 0.28, DROP 0.7, G_MID) are hand-set, not fitted.
+- Scripted players only: no model has been run on this environment.
+
 ## Open issues
 - A proposal inside every named limit and inside the ballpark is engaged even if it is the same
   proposal as last time, so a player who knows (or guesses) a proposal is above the allowance

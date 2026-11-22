@@ -8,7 +8,9 @@ play the game and nothing else. Needs the official `mcp` Python SDK (not a depen
 Environment (the first two are required; the server refuses to start without them):
   ONE_DEAL_SEED    integer seed of the episode
   ONE_DEAL_RECORD  path of the JSON record file; rewritten atomically after every tool call
-  ONE_DEAL_ENV     "one-deal" (default when unset) or "shelf"
+  ONE_DEAL_ENV     "one-deal" (default when unset), "shelf" or "styles" (one-deal's 7 tools on a
+                   brand with a hidden negotiation style)
+  ONE_DEAL_STYLES  (styles only, optional) comma-separated styles to draw from, default all five
 
 Exposes tools only: no resources, no prompts. Tool names, descriptions and input schemas are
 exactly `one_deal.tools.TOOL_SPECS` (shelf: `one_deal.shelf.tools.TOOL_SPECS`); every call goes
@@ -36,7 +38,8 @@ SERVER_NAME = "one_deal"
 ENV_SEED = "ONE_DEAL_SEED"
 ENV_RECORD = "ONE_DEAL_RECORD"
 ENV_ENV = "ONE_DEAL_ENV"
-ENVS = ("one-deal", "shelf")
+ENV_STYLES = "ONE_DEAL_STYLES"
+ENVS = ("one-deal", "shelf", "styles")
 
 
 class ConfigError(ValueError):
@@ -52,6 +55,19 @@ def read_env(environ=None) -> str:
     if raw.strip() not in ENVS:
         raise ConfigError(f"{ENV_ENV}={raw!r} is not one of {', '.join(ENVS)}.")
     return raw.strip()
+
+
+def read_styles(environ=None):
+    """The style filter (ONE_DEAL_STYLES) as a canonical tuple, None for all five, or ConfigError."""
+    environ = os.environ if environ is None else environ
+    raw = environ.get(ENV_STYLES)
+    if raw is None or raw.strip() == "":
+        return None
+    from one_deal.styles.scenario import StylesError, parse_styles
+    try:
+        return parse_styles(raw)
+    except StylesError as e:
+        raise ConfigError(f"{ENV_STYLES}={raw!r}: {e}.") from None
 
 
 def read_config(environ=None):
@@ -106,7 +122,7 @@ def dumps_result(env: str, result: dict) -> str:
 class GameState:
     """One episode plus the ordered call log; `snapshot()` is what goes to the record file."""
 
-    def __init__(self, seed: int, record_path: Path, env: str = "one-deal"):
+    def __init__(self, seed: int, record_path: Path, env: str = "one-deal", styles=None):
         self.seed = seed
         self.record_path = record_path
         self.env = env
@@ -114,6 +130,9 @@ class GameState:
         if env == "shelf":
             from one_deal.shelf.env import ShelfEpisode
             self.ep = ShelfEpisode(seed)
+        elif env == "styles":
+            from one_deal.styles.env import StyledEpisode
+            self.ep = StyledEpisode(seed, styles)
         else:
             self.ep = Episode(seed)
         self.calls: list = []
@@ -138,7 +157,9 @@ class GameState:
             return self._shelf_snapshot()
         ep = self.ep
         kinds = [i["kind"] for i in ep.infos]
+        extra = {"env": "styles", "style": ep.s.style} if self.env == "styles" else {}
         return {
+            **extra,
             "seed": self.seed,
             "talks_ended": ep.done,
             "outcome": ep.outcome,
@@ -213,10 +234,11 @@ def main() -> int:
     try:
         seed, rec = read_config()
         env = read_env()
+        styles = read_styles() if env == "styles" else None
     except ConfigError as e:
         print(f"one_deal_mcp: refusing to start: {e}", file=sys.stderr)
         return 2
-    state = GameState(seed, rec, env)
+    state = GameState(seed, rec, env, styles)
     state.write()  # a record exists even if no tool is ever called
 
     import anyio

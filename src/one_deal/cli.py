@@ -145,6 +145,23 @@ def show_shelf(seed: int, out=print, agent: bool = False):
     return ep
 
 
+def show_styles(seed: int, styles_text, agent: bool = False, out=print) -> int:
+    from .styles.env import StyledEpisode
+    from .styles.scenario import StylesError, parse_styles
+    try:
+        styles = parse_styles(styles_text)
+    except StylesError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    ep = StyledEpisode(seed, styles)
+    out(ep.agent_brief() if agent else ep.brief())
+    s = ep.s
+    out(f"HIDDEN: style {s.style}; parameters {json.dumps(s.style_params)}")
+    out("  S = ${:,.0f}; allowance by engaged rounds n=1..{} under v4: ".format(s.S, s.K)
+        + ", ".join(f"${s.allowance(n):,.0f}" for n in range(1, s.K + 1)))
+    return 0
+
+
 def play(seed: int, inp=input, out=print):
     ep = Episode(seed)
     out(ep.brief())
@@ -211,12 +228,24 @@ def main(argv=None):
     r.add_argument("--episode-timeout", type=float, default=None,
                    help="seconds of wall time per episode, checked before each model call (default none)")
     r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
+    r.add_argument("--styles", default=None, metavar="A,B,C",
+                   help="(--env styles) draw the brand's style only from these (default: all five); stored in "
+                        "the run config, a resume with another value is refused")
     sb = sub.add_parser("shelf-baselines", help="scripted players on the shelf environment")
     sb.add_argument("--n", type=int, default=2000)
     sb.add_argument("--seed", type=int, default=0)
     ss = sub.add_parser("shelf-show", help="shelf brief, hidden numbers and oracle plan")
     ss.add_argument("--seed", type=int, default=0)
     ss.add_argument("--agent", action="store_true", help="print the tool-agent brief and kickoff instead")
+    stb = sub.add_parser("styles-baselines", help="player x style table on the styles environment")
+    stb.add_argument("--n", type=int, default=2000)
+    stb.add_argument("--seed", type=int, default=0)
+    stb.add_argument("--players", default=None, help="comma-separated players (default: all)")
+    stb.add_argument("--workers", type=int, default=4)
+    sts = sub.add_parser("styles-show", help="a styled scenario: brief and hidden style")
+    sts.add_argument("--seed", type=int, default=0)
+    sts.add_argument("--styles", default=None, metavar="A,B,C")
+    sts.add_argument("--agent", action="store_true", help="print the tool-agent brief instead")
     sbs = sub.add_parser("season-baselines", help="scripted players on the season environment")
     sbs.add_argument("--n", type=int, default=500)
     sbs.add_argument("--seed", type=int, default=0)
@@ -243,6 +272,13 @@ def main(argv=None):
         print(format_shelf_table(rows, a.n, a.seed, extras))
     elif a.cmd == "shelf-show":
         show_shelf(a.seed, agent=a.agent)
+    elif a.cmd == "styles-baselines":
+        from .styles.table import format_table as format_styles_table, style_table
+        players = [x for x in a.players.split(",") if x] if a.players else None
+        print(f"styles seeds {a.seed}..{a.seed + a.n - 1} (n={a.n})")
+        print(format_styles_table(style_table(a.n, a.seed, players, workers=a.workers)))
+    elif a.cmd == "styles-show":
+        return show_styles(a.seed, a.styles, a.agent)
     elif a.cmd == "season-baselines":
         from .season.show import season_baselines_table
         print(season_baselines_table(a.n, a.seed))
@@ -273,10 +309,24 @@ def main(argv=None):
 def cmd_run(a) -> int:
     seeds = list(range(a.seed, a.seed + a.n))
     env = a.env
+    styles = None
+    if a.styles is not None:
+        from .styles.scenario import StylesError, parse_styles
+        if env != "styles":
+            print("--styles needs --env styles", file=sys.stderr)
+            return 2
+        try:
+            styles = parse_styles(a.styles)
+        except StylesError as e:
+            print(str(e), file=sys.stderr)
+            return 2
     if a.scripted:
         if env == "shelf":
             from .shelf.baselines import SHELF_BASELINES
             known = SHELF_BASELINES
+        elif env == "styles":
+            from .styles.baselines import STYLE_PLAYERS
+            known = STYLE_PLAYERS
         else:
             known = BASELINES
         if a.scripted not in known:
@@ -284,7 +334,7 @@ def cmd_run(a) -> int:
                   file=sys.stderr)
             return 2
         name = f"scripted:{a.scripted}"
-        client = lambda sd: ScriptedChatClient(a.scripted, sd, env=env)  # per-episode state
+        client = lambda sd: ScriptedChatClient(a.scripted, sd, env=env, styles=styles)  # per-episode state
         cfg = {"model": name, "scripted": a.scripted, "base_url": None}
         secret = None
     else:
@@ -319,7 +369,7 @@ def cmd_run(a) -> int:
         res = run_many(client, seeds, a.out, workers=a.workers, deadline_minutes=a.deadline_minutes,
                        model_name=name, config=cfg, retry_errors=a.retry_errors,
                        max_tool_calls=a.max_tool_calls, secret=secret, env=env,
-                       episode_timeout=a.episode_timeout)
+                       episode_timeout=a.episode_timeout, styles=styles)
     except EnvMismatch as e:
         print(str(e), file=sys.stderr)
         return 2

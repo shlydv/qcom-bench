@@ -26,9 +26,9 @@ ENV_MODEL = "ONE_DEAL_MODEL"
 
 # environments the runner can play; the shelf modules are imported lazily, so a copy of the
 # top-level package alone (e.g. the Kaggle payload) still runs one-deal
-ENVS = ("one-deal", "shelf")
+ENVS = ("one-deal", "shelf", "styles")
 DEFAULT_ENV = "one-deal"
-DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}
+DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}  # the styles environment uses one-deal's
 
 
 def check_env(env: str) -> str:
@@ -286,13 +286,20 @@ class ScriptedChatClient:
     env="shelf" plays a scripted shelf player (shelf.baselines.SHELF_BASELINES) the same way."""
 
     def __init__(self, policy: Union[str, Callable], seed: int, call_forecast: bool = True,
-                 env: str = DEFAULT_ENV):
+                 env: str = DEFAULT_ENV, styles=None):
         self.env = check_env(env)
         self.turn = 0
         self.i = 0
         self.call_forecast = call_forecast
         if env == "shelf":
             self._init_shelf(policy, seed)
+            return
+        if env == "styles":
+            from .styles.baselines import STYLE_PLAYERS
+            from .styles.env import RecordingStyledEpisode
+            fn = STYLE_PLAYERS[policy] if isinstance(policy, str) else policy
+            shadow = fn(RecordingStyledEpisode(seed, styles))
+            self.plan = shadow.actions
             return
         from .baselines import BASELINES
         fn = BASELINES[policy] if isinstance(policy, str) else policy
@@ -448,9 +455,17 @@ def _parse_args(raw):
 class _Adapter:
     """What the episode loop needs from an environment."""
 
-    def __init__(self, env: str, seed: int):
+    def __init__(self, env: str, seed: int, styles=None):
         self.env = env
-        if env == "shelf":
+        if env == "styles":
+            from .styles.env import StyledEpisode
+            self.ep = StyledEpisode(seed, styles)
+            self.kickoff = kickoff(self.ep)
+            self.tool_specs = TOOL_SPECS
+            self.call_tool, self.record_tool_error = call_tool, record_tool_error
+            self.nudge = NUDGE
+            self.dumps = json.dumps
+        elif env == "shelf":
             from .shelf import tools as st
             from .shelf.env import NUDGE as SHELF_NUDGE, ShelfEpisode, kickoff as shelf_kickoff
             self.ep = ShelfEpisode(seed)
@@ -470,8 +485,9 @@ class _Adapter:
 
 def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
                 max_tool_calls: Optional[int] = None, max_text_only: int = 2, env: str = DEFAULT_ENV,
-                episode_timeout: Optional[float] = None) -> dict:
-    """Play one seed of `env` ("one-deal" or "shelf"). Returns a JSON-serialisable record (see
+                episode_timeout: Optional[float] = None, styles=None) -> dict:
+    """Play one seed of `env` ("one-deal", "shelf" or "styles"; `styles` restricts the styles drawn
+    in the styles environment). Returns a JSON-serialisable record (see
     README, "Episode records" and "Shelf episode records").
 
     max_tool_calls: default 40 for one-deal, 200 for the shelf. episode_timeout: seconds of wall
@@ -481,8 +497,8 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
     with `abandoned` and `abandon_reason` set."""
     check_env(env)
     if max_tool_calls is None:
-        max_tool_calls = DEFAULT_MAX_TOOL_CALLS[env]
-    ad = _Adapter(env, seed)
+        max_tool_calls = DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
+    ad = _Adapter(env, seed, styles)
     ep = ad.ep
     messages = [{"role": "system", "content": ep.agent_brief()},
                 {"role": "user", "content": ad.kickoff}]
@@ -577,7 +593,10 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
             "messages": messages}
     if env == "shelf":
         return _shelf_record(ep, loop)
-    return _one_deal_record(ep, loop)
+    rec = _one_deal_record(ep, loop)
+    if env == "styles":
+        rec["env"] = "styles"
+    return rec
 
 
 def _one_deal_record(ep, L: dict) -> dict:
