@@ -92,17 +92,22 @@ def test_message_pool_and_per_brand_cap_across_reviews():
     assert ep.talks["P1"].done and ep.pool_used == K_REVIEW
     res = ep.step_action("P1", OFF)
     assert res.info["kind"] == "error" and ep.pool_used == K_REVIEW
-    for pid in pids[1:5]:
+    reserve = 4                                  # leave a few messages for review 2
+    spent = K_REVIEW
+    for pid in pids[1:]:
         for _ in range(K_REVIEW):
+            if spent >= MESSAGE_POOL - reserve:
+                break
             ep.step_action(pid, OFF)
-    assert ep.pool_used == 30 and ep.messages_by_review[1] == 30
+            spent += 1
+    assert ep.pool_used == MESSAGE_POOL - reserve and ep.messages_by_review[1] == MESSAGE_POOL - reserve
     ep.close_review()
     to_review(ep)
     for pid in pids[:6]:  # the per-brand cap resets each review, the pool does not
         if ep.pool_left == 0:
             break
         ep.step_action(pid, OFF)
-    assert ep.pool_used == MESSAGE_POOL and ep.messages_by_review[2] == 6
+    assert ep.pool_used == MESSAGE_POOL and ep.messages_by_review[2] == reserve
     res = ep.step_action(pids[7], OFF)
     assert res.info["kind"] == "error" and "pool" in res.info["error"]
     res = ep.step_action(pids[7], ACCEPT)  # free accept still works with the pool spent
@@ -225,7 +230,7 @@ def test_recovery_never_exceeds_cost_and_accounting_adds_up():
         ep = _random_player(rng)(SeasonEpisode(s))
         for st in ep.settlements:
             assert st["recovery"] <= st["paid"] + 1e-6
-        r = ep.result()
+        r = ep.result(score=False)
         # independent recomputation of the season profit from the period records and contracts
         tot = 0.0
         for rec in ep.periods:
@@ -280,7 +285,7 @@ def test_over_ordering_never_pays():
                 d = s.realised_demand(["P1", "P2"], t)
                 stc = ep.stock()
                 ep.place_orders({k: min(ep.order_cap(k), max(0, d[k] - stc.get(k, 0)) + extra) for k in d})
-            out.append(ep.result()["profit"])
+            out.append(ep.result(score=False)["profit"])
         assert out[0] >= out[1] >= out[2]
 
 
@@ -330,15 +335,16 @@ def test_brand_forecast_moves_toward_demand_rate():
 def test_goodwill_updates_generous_drop_and_returns():
     s = generate(12)
     ep = SeasonEpisode(s)
+    M = s.memory_strength                # goodwill moves scale with the scenario's memory strength
     sign(ep, ["P1", "P2"])               # list terms leave the brand all its room: generous
     ep.close_review()
     to_review(ep)
-    assert ep.mem["P1"].G == pytest.approx(B.GW_STEP) and ep.mem["P2"].G == pytest.approx(B.GW_STEP)
+    assert ep.mem["P1"].G == pytest.approx(B.GW_STEP * M) and ep.mem["P2"].G == pytest.approx(B.GW_STEP * M)
     assert ep.mem["P3"].G == 0.0
     ep.step_action("P1", {"action": "no_renew"})
     ep.step_action("P2", ACCEPT)
     ep.close_review()
-    assert ep.mem["P1"].G == pytest.approx(B.GW_STEP - B.GW_DROP)
+    assert ep.mem["P1"].G == pytest.approx(max(-1.0, (B.GW_STEP - B.GW_DROP) * M))
     assert ep.mem["P1"].events[-1][1] == "dropped"
     # heavy returns: a big credit and a big leftover
     c = ep.listed["P2"]
@@ -349,7 +355,7 @@ def test_goodwill_updates_generous_drop_and_returns():
     ep.close_review()                    # P2 not renewed (unresolved): dropped and heavy returns
     whats = [e[1] for e in ep.mem["P2"].events]
     assert "dropped" in whats and "heavy_returns" in whats
-    assert ep.mem["P2"].G == pytest.approx(max(-1.0, G_before - B.GW_DROP - B.GW_RETURNS))
+    assert ep.mem["P2"].G == pytest.approx(max(-1.0, G_before - (B.GW_DROP + B.GW_RETURNS) * M))
 
 
 def test_squeezed_deal_lowers_goodwill():
@@ -360,7 +366,7 @@ def test_squeezed_deal_lowers_goodwill():
     c.surplus_share = 0.05               # white-box: a deal that left the brand almost nothing
     ep.close_review()
     to_review(ep)
-    assert ep.mem["P1"].G == pytest.approx(-B.GW_STEP)
+    assert ep.mem["P1"].G == pytest.approx(-B.GW_STEP * s.memory_strength)
 
 
 def test_unlisted_drift_follows_appeal_trend():
@@ -414,7 +420,7 @@ def test_determinism_and_result_fields():
 def test_do_nothing_scores_zero_point_and_all_players_finish():
     for seed in range(5):
         for name, fn in ALL_PLAYERS.items():
-            r = fn(SeasonEpisode(seed)).result()
+            r = fn(SeasonEpisode(seed)).result(score=False)
             assert r["finished"], name
             if name == "do_nothing":
                 assert r["profit"] == pytest.approx(r["zero_point"]) and r["messages_used"] == 0
@@ -425,7 +431,7 @@ def test_list_terms_top5_signs_top_mids_and_renews():
     s = generate(17)
     ep = list_terms_top5(SeasonEpisode(s))
     mids = sorted(s.product_ids, key=lambda q: (-s.product(q).house_mid, q))[:SLOTS]
-    r = ep.result()
+    r = ep.result(score=False)
     assert r["messages_used"] == 0
     assert {d["pid"] for d in r["deals"] if d["review"] == 1} == set(mids)
     assert len(r["deals"]) == 3 * SLOTS
@@ -439,3 +445,80 @@ def test_public_view_hides_the_truth():
         assert key not in pub
     hid = ep.hidden()
     assert "products" in hid and "brands" in hid and "talks" in hid
+
+
+# ---------------------------------------------------------------- build 2: memory rules end to end
+
+def _mates(seed_from=0):
+    """A seed and two established products in one segment."""
+    for seed in range(seed_from, seed_from + 200):
+        s = generate(seed)
+        for g in range(len(s.segment_names)):
+            ids = [p.pid for p in s.products if p.segment == g and not p.launch]
+            if len(ids) >= 2:
+                return s, ids[0], ids[1]
+    raise AssertionError("no seed with segment-mates")
+
+
+def test_house_expected_by_hand():
+    s, a, b = _mates()
+    pa, pb = s.product(a), s.product(b)
+    base = s.seg_base[pa.segment]
+    ha, hb = pa.house_mid / (base - pa.house_mid), pb.house_mid / (base - pb.house_mid)
+    alone = s.house_expected([a])[a]
+    assert alone == pytest.approx(pa.house_mid)            # a product listed alone: its own house mid
+    both = s.house_expected([a, b])
+    assert both[a] == pytest.approx(base * ha / (1 + ha + hb))
+    assert both[b] == pytest.approx(base * hb / (1 + ha + hb))
+    assert both[a] < pa.house_mid and both[b] < pb.house_mid   # a segment-mate takes a share
+    other = next(q for q in s.product_ids if s.product(q).segment != pa.segment)
+    assert s.house_expected([a, other])[a] == pytest.approx(pa.house_mid)   # other segments do not interact
+
+
+def test_leverage_measured_against_the_assortment_it_was_listed_in():
+    s, a, b = _mates()
+    ep = SeasonEpisode(s)
+    sign(ep, [a, b])
+    ep.close_review()
+    to_review(ep)
+    expected = s.house_expected([a, b])
+    for pid in (a, b):
+        rate = sum(r["products"][pid]["demand"] for r in ep.periods[-2:]) / 2
+        want = B.leverage(s.product(pid), rate, expected[pid])
+        assert (ep.mem[pid].tough, ep.mem[pid].flex) == want
+        # the standalone comparison would read the same demand as weaker
+        assert expected[pid] < s.product(pid).house_mid
+        assert B.leverage(s.product(pid), expected[pid])[1] >= B.leverage(s.product(pid), expected[pid], expected[pid])[1]
+
+
+def test_squeezed_listing_reopens_at_the_renewal():
+    s = generate(13)
+    ep = SeasonEpisode(s)
+    ep.step_action("P1", ACCEPT)
+    ep.review_deals["P1"].surplus_share = 0.0          # white-box: the deal left the brand none of its room
+    ep.close_review()
+    prev = ep.contracts[0].terms
+    to_review(ep)
+    assert ep.mem["P1"].last_surplus == 0.0
+    tk = ep.talks["P1"]
+    assert tk.renewal and tk.reopen > 0
+    offer = ep.renewal_offers()["P1"]
+    assert offer["wholesale_price"] >= prev.w and tk.conc(tk.opening) <= tk.conc(prev) + 1e-6
+    assert tk.S >= tk.conc(prev) - 1e-6                # still willing to repeat the old deal
+    ep2 = SeasonEpisode(s)
+    ep2.step_action("P1", ACCEPT)                      # list terms: left it all its room
+    ep2.close_review()
+    to_review(ep2)
+    assert ep2.talks["P1"].reopen == 0.0 and ep2.talks["P1"].opening.w <= ep2.contracts[0].terms.w + 1e-9
+
+
+def test_memory_strength_regime_in_the_scenario():
+    vals = [generate(i).memory_strength for i in range(60)]
+    assert min(vals) < 0.5 and max(vals) > 1.5 and all(0.0 <= v <= 2.0 for v in vals)
+    ep = SeasonEpisode(generate(5))
+    assert all(m.strength == generate(5).memory_strength for m in ep.mem.values())
+    # the regime has its own random stream: other numbers of the seed do not depend on it
+    import dataclasses
+    s = generate(5)
+    s2 = dataclasses.replace(s, memory_strength=0.0)
+    assert s2.products == s.products and s2.demand_noise == s.demand_noise

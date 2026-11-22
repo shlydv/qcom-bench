@@ -69,13 +69,17 @@ def test_festival_only_in_its_period():
 
 def test_launch_outcome_mix_and_noise_mean():
     kinds = collections.Counter()
-    noise = []
+    noise, hit_share = [], []
     for seed in range(1500):
         s = generate(seed)
         kinds.update(p.kind for p in s.products if p.launch)
+        hit_share.append(s.hit_share)
         noise += [x for row in s.demand_noise for x in row]
     n = sum(kinds.values())
-    assert abs(kinds["flop"] / n - 0.55) < 0.03 and abs(kinds["hit"] / n - 0.20) < 0.03
+    # the hit share is a per-scenario regime draw (REGIME_HIT_SHARE); ok stays 25%, flops take the rest
+    mean_hit = sum(hit_share) / len(hit_share)
+    assert abs(kinds["hit"] / n - mean_hit) < 0.03 and abs(kinds["ok"] / n - 0.25) < 0.03
+    assert abs(kinds["flop"] / n - (0.75 - mean_hit)) < 0.03
     assert abs(sum(noise) / len(noise) - 1.0) < 0.005
 
 
@@ -118,3 +122,50 @@ def test_frozen_environments_unchanged_by_season_import():
     from one_deal.season.env import SeasonEpisode
     simple_haggler(SeasonEpisode(0))
     assert (od_generate(7), shelf_generate(0).products) == before
+
+
+def test_regime_draws_are_in_range_and_use_their_own_stream():
+    import dataclasses
+    for seed in range(40):
+        s = generate(seed)
+        assert S.REGIME_MEMORY[0] <= s.memory_strength <= S.REGIME_MEMORY[1]
+        assert S.REGIME_HIT_SHARE[0] <= s.hit_share <= S.REGIME_HIT_SHARE[1]
+        assert S.REGIME_SIGNAL_SIGMA[0] <= s.signal_sigma <= S.REGIME_SIGNAL_SIGMA[1]
+        assert s.hidden()["regime"] == {"memory_strength": s.memory_strength, "hit_share": s.hit_share,
+                                        "signal_sigma": s.signal_sigma}
+    # all non-launch numbers of a seed come from the main stream, whatever the regime
+    a = generate(3)
+    assert [p.p for p in a.products] == [p.p for p in generate(3).products]
+    assert a.seg_base == generate(3).seg_base
+
+
+def test_redraw_noise_keeps_everything_but_the_noise():
+    s = generate(6)
+    t = S.redraw_noise(s, 0)
+    assert t.products == s.products and t.search_product == s.search_product and t.seg_base == s.seg_base
+    assert t.demand_noise != s.demand_noise and S.redraw_noise(s, 0).demand_noise == t.demand_noise
+    assert S.redraw_noise(s, 1).demand_noise != t.demand_noise
+    vals = [x for k in range(30) for row in S.redraw_noise(s, k).demand_noise for x in row]
+    assert abs(sum(vals) / len(vals) - 1.0) < 0.02
+
+
+def test_search_slope_of_launches_is_noisier_in_high_signal_sigma_scenarios():
+    """A launch's search series drifts off its appeal trend by a hidden per-product amount whose size
+    is the scenario's signal_sigma; established products carry none of it."""
+    import math
+
+    def slope(row):
+        ys = [math.log(max(v, 1)) for v in row]
+        xs = list(range(len(ys)))
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+
+    lo, hi = [], []
+    for seed in range(400):
+        s = generate(seed)
+        for p in s.products:
+            if p.launch:
+                resid = slope(s.search_product[s.index(p.pid)]) - math.log(1 + p.trend)
+                (lo if s.signal_sigma < 0.25 else hi if s.signal_sigma > 0.45 else []).append(resid)
+    sd = lambda v: (sum((x - sum(v) / len(v)) ** 2 for x in v) / len(v)) ** 0.5  # noqa: E731
+    assert sd(hi) > 1.5 * sd(lo)

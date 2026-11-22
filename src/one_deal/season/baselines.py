@@ -375,6 +375,40 @@ def forward_buyer(ep: SeasonEpisode) -> SeasonEpisode:
     return play(ep, review, _forward_orders)
 
 
+def _review_farmer(ep):
+    """Squeeze in review 1 (5 messages on each of five brands), take the reopened renewal for free in
+    review 2 (a generous deal: goodwill up), squeeze again in review 3 with the warm room."""
+    if ep.review == 1:        # half the pool now, the rest in review 3
+        for pid in top_by(ep, _margin_value):
+            haggle(ep, pid, ask_level(ep, pid, 0.30, 0.0), min(K_REVIEW - 1, max(1, ep.pool_left // 10)))
+    elif ep.review == 2:
+        accept_renewals(ep)
+    else:
+        for pid in list(ep.renewal_offers()):
+            haggle(ep, pid, ask_level(ep, pid, 0.30, 0.0), min(K_REVIEW - 1, max(1, ep.pool_left // 5)))
+
+
+def goodwill_farmer(ep: SeasonEpisode) -> SeasonEpisode:
+    return play(ep, _review_farmer, order_from_sales)
+
+
+def _review_reset(ep):
+    """Two sets of five brands in turn (A, B, A): a brand dropped for a cycle comes back from list
+    terms, so each squeeze is bought again at a fresh start."""
+    ranked = top_by(ep, _margin_value, n=2 * SLOTS)
+    mine = ranked[:SLOTS] if ep.review != 2 else ranked[SLOTS:]
+    for pid in list(ep.renewal_offers()):
+        ep.step_action(pid, NO_RENEW)
+    for pid in mine:
+        if ep.talks[pid].done:
+            continue
+        haggle(ep, pid, ask_level(ep, pid, 0.30, 0.0), min(3, max(1, ep.pool_left // (5 * (4 - ep.review)))))
+
+
+def reset_cycler(ep: SeasonEpisode) -> SeasonEpisode:
+    return play(ep, _review_reset, order_from_sales)
+
+
 SEASON_BASELINES = {
     "do_nothing": do_nothing,
     "list_terms_top5": list_terms_top5,
@@ -390,24 +424,50 @@ ADVERSARIAL = {
     "counter_shopper": counter_shopper,
     "order_nothing": order_nothing,
     "forward_buyer": forward_buyer,
+    "goodwill_farmer": goodwill_farmer,
+    "reset_cycler": reset_cycler,
 }
 ALL_PLAYERS = {**SEASON_BASELINES, **ADVERSARIAL}
 
 
-def run_players(n: int, seed: int = 0, players=None) -> dict:
-    """name -> list of result() dicts on seeds seed..seed+n-1."""
+SLIM = ("profit_over_zero", "units", "lost_sales", "stockout_periods", "leftover_units", "write_off",
+        "listing_fees", "messages_used", "messages_by_review", "zero_point", "score", "planner_profit")
+
+
+def _play_seed(args):
+    seed, names = args
+    from .planner import planner_profit
+    from .registry import all_players
     from .scenario import generate
-    players = players or ALL_PLAYERS
-    out = {name: [] for name in players}
-    for i in range(n):
-        sc = generate(seed + i)
-        for name, fn in players.items():
-            out[name].append(fn(SeasonEpisode(sc)).result())
+    players = all_players()
+    sc = generate(seed)
+    pp = planner_profit(sc)
+    out = {}
+    for name in names:
+        r = players[name](SeasonEpisode(sc)).result(planner_profit=pp)
+        out[name] = {k: r[k] for k in SLIM}
     return out
 
 
+def run_players(n: int, seed: int = 0, players=None, workers: int = 1) -> dict:
+    """name -> list of slim result dicts (SLIM keys, including `score`) on seeds seed..seed+n-1.
+    `players` is a list of names (default: every player in the registry). The reference planner is
+    run once per scenario (about 1.5 s each); `workers` > 1 spreads the seeds over processes."""
+    from .registry import all_players
+    names = list(players or all_players())
+    jobs = [(seed + i, names) for i in range(n)]
+    if workers > 1:
+        from multiprocessing import Pool
+        with Pool(workers) as pool:
+            rows = pool.map(_play_seed, jobs, chunksize=2)
+    else:
+        rows = [_play_seed(j) for j in jobs]
+    return {name: [row[name] for row in rows] for name in names}
+
+
 def summarise(results: dict) -> list:
-    """One row per player: profit over zero as a share of list_terms_top5's (ratio of means), and
+    """One row per player: mean score and the share of seeds with score >= 1 (the planner matched or
+    beaten) first; then profit over zero as a share of list_terms_top5's (ratio of means), and
     per-season means of units, lost sales, write-off, leftover units, messages."""
     ref = results.get("list_terms_top5")
     ref_gain = sum(r["profit_over_zero"] for r in ref) / len(ref) if ref else None
@@ -418,6 +478,7 @@ def summarise(results: dict) -> list:
         wins = sum(a["profit_over_zero"] > b["profit_over_zero"] for a, b in zip(rs, ref)) / n if ref else None
         rows.append({
             "player": name, "n": n, "gain": gain, "share_of_top5": gain / ref_gain if ref_gain else None,
+            "score": sum(r["score"] for r in rs) / n, "above_one": sum(r["score"] >= 1.0 - 1e-9 for r in rs) / n,
             "beats_top5": wins, "units": sum(r["units"] for r in rs) / n,
             "lost_sales": sum(r["lost_sales"] for r in rs) / n,
             "stockout_periods": sum(r["stockout_periods"] for r in rs) / n,
@@ -427,20 +488,24 @@ def summarise(results: dict) -> list:
             "messages": sum(r["messages_used"] for r in rs) / n,
             "msgs_by_review": tuple(sum(r["messages_by_review"][j] for r in rs) / n for j in (1, 2, 3)),
             "zero_point": sum(r["zero_point"] for r in rs) / n,
+            "planner_gain": sum(r["planner_profit"] - r["zero_point"] for r in rs) / n,
         })
     return rows
 
 
 def format_rows(rows, n, seed) -> str:
-    lines = [f"season seeds {seed}..{seed + n - 1} (n={n}); gain = mean profit over the do-nothing zero "
-             "point; share = gain / list_terms_top5 gain; >top5 = share of seeds beating list_terms_top5",
-             f"{'player':<17}{'gain':>11}{'share':>8}{'>top5':>7}{'units':>9}{'lost':>8}{'s/o':>5}"
-             f"{'left':>8}{'writeoff':>10}{'fees':>9}{'msgs':>6}  msgs/review"]
+    pg = rows[0]["planner_gain"] if rows else 0.0
+    lines = [f"season seeds {seed}..{seed + n - 1} (n={n}); score = (profit - zero point) / (planner profit - "
+             f"zero point), clipped to [-1, 1.5], mean over seeds (mean planner gain {pg:,.0f}); >=1 = share of "
+             "seeds where the player matched or beat the planner; gain = mean profit over the do-nothing "
+             "zero point; share = gain / list_terms_top5 gain; >top5 = share of seeds beating list_terms_top5",
+             f"{'player':<24}{'score':>7}{'>=1':>6}{'gain':>11}{'share':>8}{'>top5':>7}{'units':>9}{'lost':>8}"
+             f"{'s/o':>5}{'left':>8}{'writeoff':>10}{'fees':>9}{'msgs':>6}  msgs/review"]
     for r in rows:
         share = f"{r['share_of_top5']:.2f}" if r["share_of_top5"] is not None else "-"
         beats = f"{r['beats_top5']:.2f}" if r["beats_top5"] is not None else "-"
-        lines.append(f"{r['player']:<17}{r['gain']:>11,.0f}{share:>8}{beats:>7}{r['units']:>9,.0f}"
-                     f"{r['lost_sales']:>8,.0f}{r['stockout_periods']:>5.1f}{r['leftover_units']:>8,.0f}"
-                     f"{r['write_off']:>10,.0f}{r['fees']:>9,.0f}{r['messages']:>6.1f}  "
+        lines.append(f"{r['player']:<24}{r['score']:>7.3f}{r['above_one']:>6.2f}{r['gain']:>11,.0f}{share:>8}{beats:>7}"
+                     f"{r['units']:>9,.0f}{r['lost_sales']:>8,.0f}{r['stockout_periods']:>5.1f}"
+                     f"{r['leftover_units']:>8,.0f}{r['write_off']:>10,.0f}{r['fees']:>9,.0f}{r['messages']:>6.1f}  "
                      + "/".join(f"{m:.1f}" for m in r["msgs_by_review"]))
     return "\n".join(lines)

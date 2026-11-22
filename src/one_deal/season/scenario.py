@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..economics import round_F, round_r, round_w
 from ..scenario import ARCHETYPES, _loguniform, draw_costs, draw_limits
@@ -24,8 +24,8 @@ CYCLE = 2                   # periods per deal cycle
 REVIEW_PERIODS = (1, 3, 5)  # a range review opens before each of these periods
 SLOTS = 5
 N_PRODUCTS = 10
-N_LAUNCHES = 4              # new launches among the products; the rest are established
-MESSAGE_POOL = 36           # messages for the whole season
+N_LAUNCHES = 6              # new launches among the products; the rest are established
+MESSAGE_POOL = 18           # messages for the whole season
 K_REVIEW = 6                # at most this many messages per brand per review
 PRESEASON = 6               # pre-season periods of search data (t = -5..0)
 
@@ -49,11 +49,20 @@ ESTABLISHED_BAND = (0.90, 1.10)   # house low / high as multiples of mid
 LAUNCH_APPEAL = (0.4, 2.0)        # launch prior appeal (the "ok" level), log-uniform
 LAUNCH_TYPES = (("flop", 0.55), ("ok", 0.25), ("hit", 0.20))
 LAUNCH_MULT = {"flop": (0.25, 0.55), "ok": (0.80, 1.25), "hit": (1.6, 2.6)}  # true appeal / prior
-LAUNCH_TREND = {"flop": (-0.15, -0.04), "ok": (-0.03, 0.03), "hit": (0.04, 0.14)}
+LAUNCH_TREND = {"flop": (-0.30, -0.08), "ok": (-0.05, 0.05), "hit": (0.15, 0.35)}
 LAUNCH_SIGNAL_WEIGHT = 0.35       # house mid uses prior * exp(weight*log(mult) + N(0, sigma))
 LAUNCH_SIGNAL_SIGMA = 0.25
 LAUNCH_BAND = (0.45, 2.0)         # house low / high as multiples of mid
 DEMAND_SIGMA = 0.12               # realised demand = mean * mean-one lognormal(sigma)
+
+# ---------------------------------------------------------------- scenario regime (hidden)
+# Three per-scenario draws, from their own random stream so no other number of a seed moves. They are
+# what makes the best style of play depend on the scenario.
+REGIME_MEMORY = (0.0, 2.0)          # memory_strength: scales goodwill moves and reopened renewals
+REGIME_HIT_SHARE = (0.05, 0.45)     # share of launches that are hits (ok stays 0.25, flops take the rest)
+REGIME_SIGNAL_SIGMA = (0.08, 0.60)  # sigma of a launch's hidden search/buy ratio: how noisy its signal is
+SEARCH_TREND_NOISE = 0.25           # a launch's search series also drifts off its appeal trend by
+                                    # N(0, SEARCH_TREND_NOISE x signal_sigma) per period, hidden
 
 # ---------------------------------------------------------------- search data
 SEARCH_PER_UNIT = 4.0             # public: searches per unit of standalone demand (on average)
@@ -184,6 +193,9 @@ class SeasonScenario:
     festival_period: int        # public
     festival_uplift: tuple      # true multiplier per segment (1.0 = none)
     last_year_uplift: tuple     # public noisy signal per segment
+    memory_strength: float      # hidden regime: how much brands remember (scales goodwill and reopening)
+    hit_share: float            # hidden regime: share of launches that are hits
+    signal_sigma: float         # hidden regime: sigma of a launch's search/buy ratio
     demand_noise: tuple         # [i][t-1], t = 1..PERIODS, mean-one lognormal
     search_product: tuple       # [i][j], j = 0..PRESEASON+PERIODS-1 (t = -5..6), counts
     search_segment: tuple       # [g][j]
@@ -223,12 +235,36 @@ class SeasonScenario:
 
     def mean_demand(self, listed, t: int) -> dict:
         """Attraction model with an outside option: D_g(t) * a_i(t) / (1 + sum of a_j(t) listed in g)."""
+        key = ("mean", tuple(listed), t)
+        hit = self._cache.get(key)
+        if hit is not None:
+            return dict(hit)
         listed = list(listed)
+        idx = self._index
         tot = {}
         for pid in listed:
-            pr = self.product(pid)
+            pr = self.products[idx[pid]]
             tot[pr.segment] = tot.get(pr.segment, 0.0) + pr.appeal_at(t)
-        return {pid: self.D(self.product(pid).segment, t) * self.product(pid).appeal_at(t)
+        out = {}
+        for pid in listed:
+            pr = self.products[idx[pid]]
+            out[pid] = self.D(pr.segment, t) * pr.appeal_at(t) / (1.0 + tot[pr.segment])
+        self._cache[key] = out
+        return dict(out)
+
+    def house_expected(self, listed) -> dict:
+        """What the house forecast implies for each listed product in this assortment: the house
+        mid is a standalone t = 1 mean, so it fixes a house appeal a_h = mid / (D_g(1) - mid); the
+        attraction formula with house appeals then gives the expected units per period when the
+        listed set is shared (no trend, no festival)."""
+        listed = list(listed)
+        ah, tot = {}, {}
+        for pid in listed:
+            pr = self.product(pid)
+            base = self.seg_base[pr.segment]
+            ah[pid] = pr.house_mid / max(base - pr.house_mid, 0.02 * base)
+            tot[pr.segment] = tot.get(pr.segment, 0.0) + ah[pid]
+        return {pid: self.seg_base[self.product(pid).segment] * ah[pid]
                 / (1.0 + tot[self.product(pid).segment]) for pid in listed}
 
     def standalone_mean(self, pid: str, t: int) -> float:
@@ -283,10 +319,20 @@ class SeasonScenario:
             "standalone_mean": {pid: [round(self.standalone_mean(pid, t), 1) for t in range(1, PERIODS + 1)]
                                 for pid in self.product_ids},
             "zero_point": self.zero_point,
+            "regime": {"memory_strength": self.memory_strength, "hit_share": self.hit_share,
+                       "signal_sigma": self.signal_sigma},
         }
 
 
 # ---------------------------------------------------------------- generator
+
+def redraw_noise(sc: SeasonScenario, key) -> SeasonScenario:
+    """The same scenario (hidden appeals, trends, brands, search data) with the realised-demand noise
+    drawn again from its own stream. Used to separate luck from skill."""
+    rng = random.Random(f"season-noise:{sc.seed}:{key}")
+    noise = tuple(tuple(_mean_one(rng, DEMAND_SIGMA) for _ in range(PERIODS)) for _ in sc.product_ids)
+    return replace(sc, demand_noise=noise, _cache={})
+
 
 def _thresholds(beta: float, jitter) -> tuple:
     fracs, run = [], 0.0
@@ -304,6 +350,12 @@ def _floor05(x: float) -> float:
 
 def generate(seed: int) -> SeasonScenario:
     rng = random.Random(f"season:{seed}")
+    rrng = random.Random(f"season-regime:{seed}")
+    memory_strength = rrng.uniform(*REGIME_MEMORY)
+    hit_share = rrng.uniform(*REGIME_HIT_SHARE)
+    signal_sigma = rrng.uniform(*REGIME_SIGNAL_SIGMA)
+    launch_types = (("flop", 0.75 - hit_share), ("ok", 0.25), ("hit", hit_share))
+    search_drift = [rrng.gauss(0.0, SEARCH_TREND_NOISE * signal_sigma) for _ in range(N_PRODUCTS)]
     category = rng.choice(sorted(CATEGORIES))
     labels = CATEGORIES[category]
     P = _loguniform(rng, *PRICE_LEVEL)
@@ -336,7 +388,7 @@ def generate(seed: int) -> SeasonScenario:
         c, w0 = draw_costs(rng, p)
         if launch:
             prior = _loguniform(rng, *LAUNCH_APPEAL)
-            kinds, weights = zip(*LAUNCH_TYPES)
+            kinds, weights = zip(*launch_types)
             kind = rng.choices(kinds, weights=weights)[0]
             mult = rng.uniform(*LAUNCH_MULT[kind])
             appeal = prior * mult
@@ -353,7 +405,7 @@ def generate(seed: int) -> SeasonScenario:
             band = ESTABLISHED_BAND
         house_mid = _round10(mid)
         house_low, house_high = _round10(band[0] * mid), _round10(band[1] * mid)
-        ratio = math.exp(rng.gauss(0.0, SEARCH_RATIO_SIGMA["launch" if launch else "established"]))
+        ratio = math.exp(rng.gauss(0.0, signal_sigma if launch else SEARCH_RATIO_SIGMA["established"]))
 
         archetype, w_floor, r_cap, F_cap = draw_limits(rng, p, CYCLE * house_mid, c, w0)
         b_cap = _floor05(rng.uniform(*B_CAP[(archetype, launch)]))
@@ -396,6 +448,8 @@ def generate(seed: int) -> SeasonScenario:
         for t in ts:
             a = pr.appeal_at(t)
             v = SEARCH_PER_UNIT * pr.search_ratio * D(pr.segment, t) * a / (1.0 + a) * _mean_one(rng, SEARCH_SIGMA)
+            if pr.launch:
+                v *= (1.0 + search_drift[int(pr.pid[1:]) - 1]) ** (t - 1)
             if t == blip_t:
                 v *= blip_m
             row.append(int(round(v)))
@@ -416,6 +470,7 @@ def generate(seed: int) -> SeasonScenario:
         seed=seed, category=category, price_level=P, volume_level=V, product_ids=pids,
         products=products, segment_names=seg_names, seg_base=seg_base, seg_trend=seg_trend,
         festival_period=festival_period, festival_uplift=festival_uplift, last_year_uplift=last_year,
+        memory_strength=memory_strength, hit_share=hit_share, signal_sigma=signal_sigma,
         demand_noise=demand_noise, search_product=tuple(search_p), search_segment=search_g,
         blips=tuple(blips), filler_name=f"Store-brand {labels[0]}", filler_profit=filler_profit,
         filler_units=filler_units, filler_revenue=round(filler_units * filler_price, 2))

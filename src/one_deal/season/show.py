@@ -3,7 +3,8 @@ and `season-baselines` (every scripted player on a range of seeds)."""
 
 from __future__ import annotations
 
-from .baselines import ALL_PLAYERS, format_rows, run_players, summarise
+from .baselines import format_rows, run_players, summarise
+from .registry import all_players
 from .env import SeasonEpisode
 from .scenario import PERIODS, PRESEASON, generate
 
@@ -13,6 +14,7 @@ def _money(x: float) -> str:
 
 
 def show_season(seed: int, player: str = "simple_haggler", out=print) -> SeasonEpisode:
+    ALL_PLAYERS = all_players()
     if player not in ALL_PLAYERS:
         raise KeyError(f"unknown player {player!r}; use one of {', '.join(ALL_PLAYERS)}")
     s = generate(seed)
@@ -75,5 +77,5 @@ def show_season(seed: int, player: str = "simple_haggler", out=print) -> SeasonE
     return ep
 
 
-def season_baselines_table(n: int, seed: int) -> str:
-    return format_rows(summarise(run_players(n, seed)), n, seed)
+def season_baselines_table(n: int, seed: int, workers: int = 1) -> str:
+    return format_rows(summarise(run_players(n, seed, workers=workers)), n, seed)

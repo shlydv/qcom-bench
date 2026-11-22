@@ -803,18 +803,21 @@ and a fake transport, the headless route with the fake `claude` (`tests/test_she
 ## Season environment (`one_deal/season/`)
 
 A long-horizon environment about bets under uncertainty. A category manager runs one grocery
-category for 6 periods (4 weeks each) with 5 slots and 10 candidate products, each from its own
-brand. Range reviews before periods 1, 3 and 5 fix the assortment for a 2-period cycle; every
-period the player orders stock; demand is uncertain (most new launches flop, a few are hits);
-brands remember how the last cycle went. This build is the engine, its tests and a set of
-scripted smoke-test and adversarial players. There is no normalised score yet (the reference
-planner comes in the next build); `result()` exposes raw profit and the do-nothing zero point.
-Both earlier environments are untouched; the season imports one-deal's draw functions, reply
-templates and rounding helpers and never changes them.
+category for 6 periods (4 weeks each) with 5 slots and 10 candidate products (6 launches, 4
+established), each from its own brand. Range reviews before periods 1, 3 and 5 fix the assortment for
+a 2-period cycle; every period the player orders stock; demand is uncertain (most new launches flop, a
+few are hits); brands remember how the last cycle went. The build has the engine, its tests, a
+perfect-information reference planner with a normalised score, scripted smoke-test and adversarial
+players, and four uninformed strategy players used to check that no style of play wins everywhere.
+`result()` exposes raw profit, the do-nothing zero point, the planner's profit and
+`score = (profit - zero_point) / (planner_profit - zero_point)`, clipped to [-1, 1.5]. Both earlier
+environments are untouched; the season imports one-deal's draw functions, reply templates and rounding
+helpers and never changes them.
 
 ```bash
-PYTHONPATH=src python3 -m one_deal.cli season-show --seed 0 --player simple_haggler   # public, hidden, trace
-PYTHONPATH=src python3 -m one_deal.cli season-baselines --n 500 --seed 0              # every scripted player
+PYTHONPATH=src python3 -m one_deal.cli season-show --seed 0 --player simple_haggler   # public, hidden, trace, score
+PYTHONPATH=src python3 -m one_deal.cli season-baselines --n 500 --seed 0 --workers 8  # every player, with scores
+PYTHONPATH=src python3 scripts/season_balance.py --n 1000 --seed 0 --workers 14 --luck 200   # balance report
 ```
 
 ```python
@@ -827,7 +830,8 @@ ep.step_action("P3", {"action": "accept"})          # free
 ep.close_review()                                   # -> orders phase
 obs = ep.place_orders({"P3": 1200})                 # the period resolves; observations back
 ...                                                 # review (t = 3, 5) / orders until phase == "done"
-ep.result()
+ep.result()                                         # profit, zero_point, planner_profit, score, ...
+ep.result(score=False)                              # skip the planner (it costs about 1.5 s the first time)
 ```
 
 ### Rules as the player sees them
@@ -838,7 +842,7 @@ ep.result()
   and then means 0), `ask` (topic; "volume" is the only useful one), `accept` (the brand's
   standing offer), `no_renew` (only for a brand with a renewal offer). There is no walk-away:
   to leave a brand out, do not sign it.
-- **Messages.** One pool of 36 for the season; at most 6 per brand per review. `propose` and
+- **Messages.** One pool of 18 for the season (was 36); at most 6 per brand per review. `propose` and
   `ask` use one of each. `accept`, `no_renew` and `close_review` are free. An invalid action
   (wrong phase, unknown product, bad arguments, talks over, pool spent, slots full) changes
   nothing, uses no message and returns `kind == "error"`; nothing raises.
@@ -850,10 +854,11 @@ ep.result()
   store-brand filler, which earns a public fixed profit, units and revenue per period and
   interacts with nothing.
 - **Renewals.** A brand listed in the previous cycle opens the review with a renewal offer as its
-  standing offer. Accept it (free), renegotiate (messages; counters never fall below the renewal
-  offer), or `no_renew`. A renewal still open at `close_review()` lapses (not renewed). When a
-  listing is not renewed, or at season end, its leftover stock is settled. A brand cannot be
-  re-signed in the review where it was not renewed.
+  standing offer (the previous terms, moved back toward list terms if the brand was squeezed, is
+  cold, or the product is a hit; see "Brand memory"). Accept it (free), renegotiate (messages;
+  counters never fall below the renewal offer), or `no_renew`. A renewal still open at
+  `close_review()` lapses (not renewed). When a listing is not renewed, or at season end, its
+  leftover stock is settled. A brand cannot be re-signed in the review where it was not renewed.
 - **Term sheet**, per cycle: `wholesale_price` w ($0.01, 0..p), `listing_fee` F ($1, 0 to half the
   cycle's retail revenue at the house forecast high, p x house high; paid by the brand once per
   cycle), `revenue_share` r (0.001, 0..0.5, on units sold), `unsold_credit` b (0.05 grid, 0..1:
@@ -893,15 +898,23 @@ ep.result()
   Mean demand of a listed product = D_g(t) a_i(t) / (1 + sum of a_j(t) over listed products in
   g). Realised demand = mean x a mean-one lognormal (sigma 0.12) pre-drawn per (product, period):
   every player faces the same noise whatever it does (tested), rounded to whole units.
-- **Products.** 6 established (appeal log-uniform 0.4..2.5, trend U(-0.02, 0.02), house mid = the
-  true t = 1 standalone mean x lognormal(0.05)) and 4 launches: a prior appeal (log-uniform
-  0.4..2.0) times a type multiplier: flop 55% (x0.25..0.55, trend -0.15..-0.04), ok 25%
-  (x0.8..1.25, trend +-0.03), hit 20% (x1.6..2.6, trend +0.04..+0.14). The launch house mid
-  uses prior x exp(0.35 log(multiplier) + N(0, 0.25)): informative (log correlation with truth
+- **Scenario regime (new).** Three hidden per-scenario draws from their own stream
+  `random.Random(f"season-regime:{seed}")`, so no other number of a seed moves: `memory_strength`
+  U(0, 2) (scales goodwill moves and reopened renewals: 0 = brands forget), `hit_share` U(0.05, 0.45)
+  (share of launches that are hits; ok stays 25%, flops take the rest), `signal_sigma` U(0.08, 0.60)
+  (sigma of a launch's search/buy ratio, and the hidden drift of its search series is
+  N(0, 0.25 x signal_sigma) per period on top of its appeal trend: how far the search data can be
+  trusted). They are what makes the best style depend on the scenario (see the balance test).
+- **Products.** 4 established (appeal log-uniform 0.4..2.5, trend U(-0.02, 0.02), house mid = the
+  true t = 1 standalone mean x lognormal(0.05)) and 6 launches: a prior appeal (log-uniform
+  0.4..2.0) times a type multiplier: flop (0.75 - hit_share) (x0.25..0.55, trend -0.30..-0.08), ok
+  25% (x0.8..1.25, trend +-0.05), hit (hit_share) (x1.6..2.6, trend +0.15..+0.35). The launch house
+  mid uses prior x exp(0.35 log(multiplier) + N(0, 0.25)): informative (log correlation with truth
   > 0.5, tested) but biased upward for flops and downward for hits.
 - **Search.** Product series = 4 x ratio_i x D_g(t) a_i(t) / (1 + a_i(t)) x lognormal(0.15)
-  (ratio_i lognormal 0.08 for established, 0.30 for launches); 30% of products have one
-  pre-season blip (x1.6..2.5). Segment series = 4 x D_g(t) x lognormal(0.15).
+  (ratio_i lognormal 0.08 for established, signal_sigma for launches; launches also carry the drift
+  above); 30% of products have one pre-season blip (x1.6..2.5). Segment series = 4 x D_g(t) x
+  lognormal(0.15).
 - **Brands.** Unit cost c, w0, archetype and limits w_floor / r_cap / F_cap from one-deal's
   `draw_costs` / `draw_limits` (F_cap on 2 x house mid, i.e. per cycle); b_cap by type (national
   launch 0.40..0.80, national established 0.10..0.30, regional launch 0.15..0.40, regional
@@ -914,50 +927,68 @@ ep.result()
 ### Brand engine (`season/brand.py`)
 Per review, a brand's view: Q_Bc = 2 x its own per-period forecast; A = Q_Bc (w0 - c); V_B =
 share x A; lam = kappa Q_Bc w0; perceived concession C(x) = Q_Bc (w0 - w) + Q_Bc r p + F + lam b;
-room S = min((A - V_B)(1 - pressure), 0.95 A), and for a renewal S >= C(previous terms). The talks
-open from a standing offer R (list terms, or the renewal offer) and the allowance and counter
-target are measured from C(R): allowance(n) = C(R) + (S - C(R)) frac(n), target(n) = C(R) +
-(1 - g)(allowance(n) - C(R)). With R = list terms this is exactly one-deal. Counters scale from R
-toward the clipped proposal, rounded in the brand's favour (w up, F, r, b down); any slack the
-rounding leaves (mostly the coarse b grid) goes back into the fee, up to F_cap, so a counter never
-falls below the renewal offer. A proposal with C > rho S stalls; limits (w floor, F cap, r cap,
-b cap) are named when broken and re-breaking one is not productive; the first volume ask per
+room S = min((A - V_B)(1 - pressure)(1 + GW_ROOM G), 0.95 A), and for a renewal S >= C(previous
+terms). The talks open from a standing offer R (list terms, or the renewal offer) and the allowance
+and counter target are measured from C(R): allowance(n) = C(R) + (S - C(R)) frac(n), target(n) =
+C(R) + (1 - g)(allowance(n) - C(R)). With R = list terms and G = 0 this is exactly one-deal. Counters
+scale from R toward the clipped proposal, rounded in the brand's favour (w up, F, r, b down); any
+slack the rounding leaves (mostly the coarse b grid) goes back into the fee, up to F_cap, so a
+counter never falls below the renewal offer. A proposal with C > rho S stalls; limits (w floor, F cap,
+r cap, b cap) are named when broken and re-breaking one is not productive; the first volume ask per
 review is engaged and states Q_Bc. Named limits and engaged rounds reset every review.
 
-### Brand memory (provisional; applied when each review opens, in this order)
+### Brand memory (applied when each review opens, in this order)
 - **Own forecast.** After a listed cycle: qb <- qb + 0.75 (rate - qb), where rate is the mean
   *realised demand* per period over the cycle. Deviation: the spec said sales; brands are taken
   to see point-of-sale and out-of-stock data, so starving a product of stock cannot fake a flop
   (tested: stocked and starved give the same brand state).
-- **Leverage** (listed last cycle). ratio = rate / house mid. ratio > 1.15: tough = min(0.35,
-  0.5 (ratio - 1.15)), halved if expansion-minded; ratio < 0.85: flex = min(0.25, 0.5 (0.85 -
-  ratio)). Recomputed from the last listed cycle only (not cumulative). Note it compares
-  in-assortment demand with a standalone mid, so a segment-mate makes a brand look weaker.
+- **Leverage, measured fairly (changed).** ratio = rate / expected, where expected is what the house
+  forecast implies for the assortment the product was listed in: the house mid fixes a house appeal
+  a_h = mid / (D_g(1) - mid), and `SeasonScenario.house_expected(listed)` applies the attraction
+  formula with house appeals (no trend, no festival) to the set listed that cycle. A product listed
+  alone has expected = its house mid; a segment-mate lowers it, so a mate no longer makes a brand look
+  weak. ratio > 1.15: tough = min(0.35, 0.5 (ratio - 1.15)), halved if expansion-minded; ratio < 0.85:
+  flex = min(0.25, 0.5 (0.85 - ratio)). Recomputed from the last listed cycle only.
 - **Unlisted brands.** At each review after the first, an unlisted brand with rho > 0.02 adds
   0.05 to its drift (tougher), one with rho < -0.02 subtracts 0.05; |drift| <= 0.15. A listed
   cycle resets drift to 0.
 - **Pressure** = tough - flex + drift, clipped to [-0.25, 0.35]; S is multiplied by (1 - pressure).
-  The renewal offer is the previous terms moved a share `tough` of the way back to list terms
-  (rounded in the brand's favour, b capped at the current b cap); unchanged when tough = 0. The
-  room is never below C(previous terms), so no rule makes the brand prefer losing the listing to
-  its previous deal.
-- **Goodwill** G in [-1, 1], starting at 0. +0.15 when the last cycle's deal left the brand at
-  least half its room (surplus share 1 - C/S >= 0.5); -0.15 when it left at most a quarter;
-  -0.25 when the brand was listed and not renewed (including a lapsed renewal); -0.20 when a
-  settlement credits more than 2 x kappa x Q_Bc units at b > 0. Effects at later talks: holdback
-  g_eff = g (1 - 0.5 G) clipped to [0.02, 0.6]; b_cap_eff = b_cap + 0.15 G on the 0.05 grid,
-  clipped to [0, 1]; G >= 0.3: the first engaged exchange of a review counts as two engaged
-  rounds; G <= -0.3: the first proposal of a review is not productive (no counter, nothing
-  named, a "need trust rebuilt" reply). Every counter carries one goodwill sentence by bucket
-  (warm / neutral / cool; no three-word sequence shared across buckets) besides the tone cue.
+- **Squeezed brands reopen (new).** The renewal offer is the previous terms moved a share `back` of the
+  way to list terms (rounded in the brand's favour, b capped at the current b cap), with
+  `back = 1 - (1 - tough)(1 - reopen)` and
+  `reopen = min(REOPEN_CAP, memory_strength x (REOPEN_MAX x clip((REOPEN_HEALTHY - s)/REOPEN_HEALTHY, 0, 1) + REOPEN_COLD x max(0, -G)))`,
+  where s is the surplus share (1 - C/S, at that review's S) of the deal in force. A brand left at least
+  REOPEN_HEALTHY of its room with G >= 0 reopens nothing (renews unchanged apart from the hit rule); one
+  left nothing reopens REOPEN_MAX; the shortfall is linear. The room is never below C(previous terms), so
+  no rule makes the brand prefer losing the listing to its previous deal; since the offer lies between
+  the previous terms and list terms its concession never rises (tested).
+- **Goodwill moves room (new).** S is multiplied by (1 + GW_ROOM G) (G in [-1, 1]), in addition to the
+  effects below.
+- **Goodwill** G in [-1, 1], starting at 0. +GW_STEP when the last cycle's deal left the brand at least
+  GW_SURPLUS_GOOD of its room (surplus share >= 0.90); -GW_STEP when it left at most GW_SQUEEZED (<= 0.70);
+  -0.25 when the brand was listed and not renewed (including a lapsed renewal); -0.20 when a settlement
+  credits more than 2 x kappa x Q_Bc units at b > 0. Every move is multiplied by the scenario's
+  memory_strength. Effects at later talks: holdback g_eff = g (1 - 0.5 G) clipped to [0.02, 0.6];
+  b_cap_eff = b_cap + 0.15 G on the 0.05 grid, clipped to [0, 1]; G >= 0.3: the first engaged exchange of
+  a review counts as two engaged rounds; G <= -0.3: the first proposal of a review is not productive
+  (no counter, nothing named, a "need trust rebuilt" reply). Every counter carries one goodwill sentence
+  by bucket (warm / neutral / cool; no three-word sequence shared across buckets) besides the tone cue.
   `result()["goodwill_path"]` has G at each review and at the end.
 
-### Provisional constants (one place: `season/scenario.py` and `season/brand.py`)
+### Constants (one place: `season/scenario.py` and `season/brand.py`)
+Changed in this build (old -> new): MESSAGE_POOL 36 -> 18; N_LAUNCHES 4 -> 6; LAUNCH_TREND flop
+(-0.15, -0.04) -> (-0.30, -0.08), ok (-0.03, 0.03) -> (-0.05, 0.05), hit (0.04, 0.14) -> (0.15, 0.35);
+LAUNCH_TYPES (0.55 / 0.25 / 0.20) -> per-scenario hit share (REGIME_HIT_SHARE); SEARCH_RATIO_SIGMA launch
+0.30 -> per-scenario signal_sigma; GW_STEP 0.15 -> 0.30; GW_SURPLUS_GOOD 0.50 -> 0.90; GW_SQUEEZED 0.25 ->
+0.70. New: GW_ROOM 1.00, REOPEN_HEALTHY 1.00, REOPEN_MAX 1.00, REOPEN_COLD 1.00, REOPEN_CAP 1.00,
+REGIME_MEMORY (0, 2), REGIME_HIT_SHARE (0.05, 0.45), REGIME_SIGNAL_SIGMA (0.08, 0.60),
+SEARCH_TREND_NOISE 0.25.
+
 | constant | value | meaning |
 |---|---|---|
 | PERIODS, CYCLE, REVIEW_PERIODS | 6, 2, (1, 3, 5) | season shape |
-| SLOTS, N_PRODUCTS, N_LAUNCHES | 5, 10, 4 | |
-| MESSAGE_POOL, K_REVIEW | 36, 6 | season pool; per brand per review |
+| SLOTS, N_PRODUCTS, N_LAUNCHES | 5, 10, 6 | |
+| MESSAGE_POOL, K_REVIEW | 18, 6 | season pool; per brand per review |
 | PRESEASON | 6 | pre-season search periods |
 | PRICE_LEVEL, PRICE_BAND | 3..40 log-uniform, x/÷ sqrt 2 | retail prices |
 | VOLUME_LEVEL, SEGMENT_BAND | 1,500..15,000 log-uniform, x/÷ sqrt 3 | segment demand base per period |
@@ -966,12 +997,13 @@ review is engaged and states Q_Bc. Named limits and engaged rounds reset every r
 | LAST_YEAR_SIGMA | 0.12 | noise on last year's uplift |
 | ESTABLISHED_APPEAL, ESTABLISHED_TREND | 0.4..2.5, U(-0.02, 0.02) | |
 | ESTABLISHED_FORECAST_SIGMA, ESTABLISHED_BAND | 0.05, (0.90, 1.10) | house forecast |
-| LAUNCH_APPEAL, LAUNCH_TYPES | 0.4..2.0; flop 0.55 / ok 0.25 / hit 0.20 | |
+| LAUNCH_APPEAL | 0.4..2.0 | prior appeal |
 | LAUNCH_MULT | flop 0.25..0.55, ok 0.80..1.25, hit 1.6..2.6 | true appeal / prior |
-| LAUNCH_TREND | flop -0.15..-0.04, ok -0.03..0.03, hit 0.04..0.14 | per period |
+| LAUNCH_TREND | flop -0.30..-0.08, ok -0.05..0.05, hit 0.15..0.35 | per period |
+| REGIME_MEMORY, REGIME_HIT_SHARE, REGIME_SIGNAL_SIGMA, SEARCH_TREND_NOISE | (0, 2), (0.05, 0.45), (0.08, 0.60), 0.25 | scenario regime |
 | LAUNCH_SIGNAL_WEIGHT, LAUNCH_SIGNAL_SIGMA, LAUNCH_BAND | 0.35, 0.25, (0.45, 2.0) | launch house forecast |
 | DEMAND_SIGMA | 0.12 | realised demand noise |
-| SEARCH_PER_UNIT, SEARCH_SIGMA, SEARCH_RATIO_SIGMA | 4.0, 0.15, est 0.08 / launch 0.30 | |
+| SEARCH_PER_UNIT, SEARCH_SIGMA, SEARCH_RATIO_SIGMA | 4.0, 0.15, est 0.08 | launch: signal_sigma |
 | BLIP_PROB, BLIP | 0.3, x1.6..2.5 | pre-season blip |
 | HOLDING_RATE, LIQUIDATION | 0.015, 0.35 | per period; public |
 | FEE_EARN_SHARE | 0.3 | fee earned in full at this share of Q_Bc ordered |
@@ -985,103 +1017,197 @@ review is engaged and states Q_Bc. Named limits and engaged rounds reset every r
 | LEV_BAND, LEV_SLOPE, LEV_MAX, FLEX_MAX, EXPANSION_FACTOR | 0.15, 0.5, 0.35, 0.25, 0.5 | leverage |
 | UNLISTED_DRIFT, UNLISTED_TREND, UNLISTED_DRIFT_MAX | 0.05, 0.02, 0.15 | |
 | ROOM_MAX_SHARE | 0.95 | S <= 0.95 A |
-| GW_SURPLUS_GOOD, GW_SQUEEZED, GW_STEP | 0.50, 0.25, 0.15 | goodwill from the deal |
+| GW_SURPLUS_GOOD, GW_SQUEEZED, GW_STEP | 0.90, 0.70, 0.30 | goodwill from the deal |
 | GW_RETURNS_ALARM, GW_RETURNS, GW_DROP | 2.0, 0.20, 0.25 | goodwill falls |
-| GW_HOLD, GW_BCAP, GW_WARM, GW_COOL | 0.5, 0.15, 0.30, -0.30 | goodwill effects (g_eff clip 0.02..0.6 inline) |
+| GW_HOLD, GW_BCAP, GW_WARM, GW_COOL, GW_ROOM | 0.5, 0.15, 0.30, -0.30, 1.00 | goodwill effects (g_eff clip 0.02..0.6 inline) |
+| REOPEN_HEALTHY, REOPEN_MAX, REOPEN_COLD, REOPEN_CAP | 1.00, 1.00, 1.00, 1.00 | squeezed brands reopen |
+
+The values above the line "changed" were tuned on seeds 10000..10199 against the balance targets below
+(coordinate search over the memory constants, the launch count, trend size and the message pool;
+reported on seeds 0..999). The memory constants are strong on purpose: with the old values (GW_ROOM 0.25,
+reopening off) the squeezer won 93% of seeds, because a message-limited squeeze leaves the brand 50-80% of
+its room, which the old thresholds counted as generous.
+
+### Reference planner and score (`season/planner.py`)
+A perfect-information player that reads every hidden number (appeals, trends, the demand noise,
+brand forecasts, rooms, allowances) and plays the real engine through the public API. It is a strong
+plan, not a proven optimum. A plan is an assortment per cycle, a message count per (review, brand) and a
+"take" level per review (the share of the brand's allowance asked for). It is executed on the real
+engine (about a millisecond per season) and improved by randomised first-improvement hill climbing over
+whole-season replays, a separable knapsack over the message pool, and 12 perturbation restarts, within
+2,500 replays (about 1.5 s a seed, deterministic: seeded from the scenario). Terms: with m messages the
+planner sends an `ask volume`, then proposals just above the brand's allowance, then the last message
+exactly at the allowance after m engaged rounds, so the brand accepts; the terms are the best mix of
+wholesale cut, revenue share and fee for the true cycle demand (a cut or share is worth demand / forecast
+per concession dollar, the fee its earned share), unsold credit 0. Orders equal each period's realised
+demand. `score = (profit - zero_point) / (planner_profit - zero_point)` clipped to [-1, 1.5]
+(0 if the planner gains under $1); the planner never does worse than the zero point; executing its plan
+scores 1 (tested). Runtime: the table below on 1,000 seeds took 7 minutes on 14 processes (the planner is
+~90% of it; 500 seeds on one process is about 13 minutes; `--workers` spreads the seeds).
+
+What the planner does not optimise: unsold credit and forward buying (never used: orders equal demand);
+ordering above demand to earn a listing fee when demand is below 30% of the brand's forecast; any
+negotiation path other than "pump, then propose at the allowance"; goodwill beyond what the take level
+and the assortment replays price in; simultaneous changes to several cycles that only pay together; more
+than 6 messages per brand per review. Local search can miss: raising the budget from 2,500 to 8,000
+replays raised the planner's profit by 0 to 5% on 8 spot seeds (seed 1 most), so scores are slightly
+generous (about 1-2% on average, not measured on all seeds). No scripted player has ever reached a score
+of 1 (0.00% of 1,000 seeds, every player).
 
 ### Scripted players (`season/baselines.py`, public information only)
 `do_nothing`; `list_terms_top5` (accept list terms for the 5 highest house mids in review 1,
-accept every renewal, order *up to* the mid each period: stock + order = mid; ordering the mid on
-top of leftover stock every period piles up stock and loses money, -66k on 100 seeds);
-`simple_haggler` (top 5 by list margin at mid with at most 2 per segment, one modest proposal
-each then a free accept, orders last period's sales x1.05 (x1.25 after a sell-out) minus stock,
-drops a listing whose last cycle earned less than the filler and refills from untried brands).
-Adversarial: `fee_farmer`, `credit_dumper`, `pool_dumper`, `goodwill_gamer`, `hoarder`,
-`churner`, `counter_shopper`, `order_nothing`, `forward_buyer` (docstring of the module).
+accept every renewal, order *up to* the mid each period); `simple_haggler` (top 5 by list margin at mid
+with at most 2 per segment, one modest proposal each then a free accept, orders last period's sales x1.05
+(x1.25 after a sell-out) minus stock, drops a listing whose last cycle earned less than the filler).
+Adversarial: `fee_farmer`, `credit_dumper`, `pool_dumper`, `goodwill_gamer`, `hoarder`, `churner`,
+`counter_shopper`, `order_nothing`, `forward_buyer`, and two new ones, `goodwill_farmer` (squeeze in
+review 1, take the reopened renewal free in review 2, squeeze again in review 3 on the warmer brand) and
+`reset_cycler` (two sets of five brands in turn A, B, A so each re-signed brand comes back from list
+terms). `squeezer`, `relationship`, `early_bettor`, `trial_and_cut` are the strategy players below.
 
-Seeds 0..499 (`season-baselines --n 500`), means per season; zero point mean $225,460 (median
-$121,965). gain = profit - zero point; share = gain / list_terms_top5's gain; >top5 = share of
-seeds beating it.
+### Strategy players and the balance test (`season/strategies.py`, `scripts/season_balance.py`)
+Four uninformed players, each a competent version of one style, sharing one ordering rule (first period
+of a listing: order up to the forecast, the house mid or the player's belief; afterwards up to last
+period's sales x1.25 if it sold out, x cover, minus stock; scaled by the public festival uplift in and
+after the festival period) so they differ only in strategy. They read only public information, replies,
+their own sales and the search data.
+- `squeezer`: ranks by margin on a belief from the house mid and search slope, mostly established (at most
+  one launch); half the pool in review 1 and the rest split over later reviews; adaptive asks (an `ask
+  volume`, then proposals at 1.3 x the concession of the standing offer; a stall cuts the ask by 40%);
+  re-squeezes every renewal; drops a listing earning less than the filler.
+- `relationship`: invest, then harvest. Signs list terms in review 1 (no messages, the brands keep all
+  their room and warm up), then spends the pool at reviews 2 and 3, two messages per brand, most valuable
+  first, asking credit (0.40) as well as price, relying on warm double exchanges.
+- `early_bettor`: reads the search level and Theil-Sen slope; signs up to three rising launches (slope
+  > 0.03, level > 0.7 x house mid) in review 1, two messages each, accepts renewals free, drops a listing
+  earning less than the filler, orders ahead of the trend (slope-based growth on the target).
+- `trial_and_cut`: signs up to three launches in review 1 (signal-blind: ranked on the house forecast) with
+  an unsold-credit ask (0.50) and cautious orders (85% of forecast), keeps those that sold out or beat
+  the forecast at review 2 and drops the rest; fills with established products.
+Variants: `<style>_shuffled` reads another product's search series (what the signals are worth) and
+`<style>_naive` orders last period's sales (what ordering is worth; the first period orders the house mid).
 
-| player | gain | share | >top5 | units | lost | stock-out periods | leftover | write-off | net fees | msgs (r1/r2/r3) |
-|---|---|---|---|---|---|---|---|---|---|---|
-| do_nothing | 0 | 0.00 | 0.14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| list_terms_top5 | 95,971 | 1.00 | - | 87,694 | 7,627 | 8.8 | 4,702 | 35,771 | 0 | 0 |
-| simple_haggler | 171,915 | 1.79 | 0.96 | 89,740 | 7,921 | 10.1 | 3,103 | 25,173 | 18,130 | 6.2 (5.0/0.6/0.5) |
-| fee_farmer | -225,460 | -2.35 | 0.00 | 0 | 81,008 | 30 | 0 | 0 | 0 | 30.6 |
-| credit_dumper | -2,507,113 | -26.1 | 0.00 | 93,106 | 0 | 0 | 378,653 | 2,518,083 | 649 | 10.0 |
-| pool_dumper | 246,816 | 2.57 | 0.99 | 85,931 | 7,175 | 9.8 | 2,221 | 17,342 | 66,796 | 24.5 (all r1) |
-| goodwill_gamer | 150,080 | 1.56 | 0.90 | 85,931 | 7,175 | 9.8 | 2,221 | 17,747 | 10,139 | 10.0 (all r3) |
-| hoarder | 169,989 | 1.77 | 0.96 | 85,931 | 7,175 | 9.8 | 2,221 | 17,271 | 21,345 | 29.3 (all r3) |
-| churner | 75,666 | 0.79 | 0.34 | 74,703 | 6,305 | 9.0 | 6,466 | 51,411 | 41,035 | 29.9 |
-| counter_shopper | 142,861 | 1.49 | 0.82 | 83,362 | 7,146 | 9.9 | 2,190 | 17,666 | 20,613 | 10.0 |
-| order_nothing | -225,460 | -2.35 | 0.00 | 0 | 95,321 | 30 | 0 | 0 | 0 | 0 |
-| forward_buyer | 71,337 | 0.74 | 0.41 | 91,955 | 1,151 | 1.5 | 19,916 | 154,600 | 34,018 | 14.8 |
+Seeds 0..999, means per season (zero point mean $223,400; planner mean gain $377,575). score = mean score;
+>=1 = share of seeds where the player matched or beat the planner; gain = mean profit over zero; units,
+lost sales, stock-out periods (s/o), leftover units, write-off, net fees and messages (r1/r2/r3) are
+per-season means.
+
+```
+player                    score   >=1       gain   share  >top5    units    lost  s/o    left  writeoff     fees  msgs  msgs/review
+do_nothing                0.000  0.00          0    0.00   0.23        0       0  0.0       0         0        0   0.0  0.0/0.0/0.0
+simple_haggler            0.355  0.00    145,267    2.24   0.96   90,741   8,558  9.9   3,723    27,983   13,732   6.7  5.0/0.8/0.9
+fee_farmer               -0.634  0.00   -223,400   -3.45   0.00        0  80,701 30.0       0         0        0  18.0  10.1/7.9/0.0
+credit_dumper            -1.000  0.00 -2,919,110  -45.03   0.00   94,292       0  0.0 434,733 2,900,414      568  10.0  10.0/0.0/0.0
+pool_dumper               0.404  0.00    162,052    2.50   0.97   86,681   7,611  9.4   2,356    18,242   26,088  18.0  18.0/0.0/0.0
+goodwill_gamer            0.372  0.00    149,011    2.30   0.96   86,681   7,611  9.4   2,356    17,645   18,130  10.0  0.0/0.0/10.0
+hoarder                   0.420  0.00    165,556    2.55   0.98   86,681   7,611  9.4   2,356    17,273   27,603  18.0  0.0/0.0/18.0
+churner                   0.072  0.00     43,322    0.67   0.33   73,365   7,336  8.8   6,951    50,327   25,066  18.0  10.0/8.0/0.0
+counter_shopper           0.292  0.00    119,687    1.85   0.83   82,945   7,274  9.3   2,255    17,296   14,571  10.0  10.0/0.0/0.0
+order_nothing            -0.634  0.00   -223,400   -3.45   0.00        0  96,287 30.0       0         0        0   0.0  0.0/0.0/0.0
+forward_buyer            -0.008  0.00     29,240    0.45   0.34   92,624   1,668  1.9  21,827   161,180   22,609  14.8  14.8/0.0/0.0
+goodwill_farmer           0.373  0.00    150,394    2.32   0.97   86,681   7,611  9.4   2,356    17,957   19,555  12.0  5.0/0.0/7.0
+reset_cycler              0.049  0.00     35,354    0.55   0.26   73,365   7,336  8.8   6,951    49,876    9,804  15.0  5.0/5.0/5.0
+squeezer                  0.468  0.00    183,273    2.83   0.98   88,953   4,937  8.9   2,936    21,231   16,149  18.0  8.9/4.1/5.0
+relationship              0.445  0.00    173,032    2.67   0.96   89,694   3,327  6.9   3,393    21,189    7,335  17.5  0.0/7.8/9.6
+early_bettor              0.424  0.00    165,153    2.55   0.92   86,830   4,065  7.7   3,036    22,297   15,471  10.4  8.6/0.8/1.0
+trial_and_cut             0.336  0.00    134,957    2.08   0.87   73,966   5,720  8.4   2,715    19,594   10,072  10.9  7.9/0.9/2.1
+squeezer_shuffled         0.397  0.00    158,560    2.45   0.92   83,192   5,032  8.6   3,510    25,175   15,646  18.0  8.9/4.1/5.0
+relationship_shuffled     0.386  0.00    153,031    2.36   0.91   84,598   3,483  6.8   3,762    23,937    6,878  17.4  0.0/7.9/9.6
+early_bettor_shuffled     0.315  0.00    119,742    1.85   0.77   75,726   3,466  6.9   3,524    24,961   13,901  10.9  8.5/1.1/1.4
+trial_and_cut_shuffled    0.336  0.00    134,957    2.08   0.87   73,966   5,720  8.4   2,715    19,594   10,072  10.9  7.9/0.9/2.1
+squeezer_naive            0.360  0.00    141,267    2.18   0.93   81,290  12,453 11.7   3,880    28,226   16,195  18.0  8.9/4.1/5.0
+relationship_naive        0.341  0.00    132,332    2.04   0.91   81,280  11,684 11.2   3,728    23,596    7,411  17.5  0.0/7.8/9.6
+early_bettor_naive        0.329  0.00    126,312    1.95   0.84   77,041  13,665 12.3   2,765    20,273   15,496  10.4  8.6/0.8/1.0
+trial_and_cut_naive       0.240  0.00     99,418    1.53   0.74   68,614  11,908 11.1   4,322    30,340   10,100  10.9  7.9/0.9/2.2
+```
+
+Balance targets (tuned on seeds 10000+, reported on seeds 0..999; each number is from the run above):
+
+| target | measured | |
+|---|---|---|
+| each of the four best in >= ~15% of seeds | squeezer 40.1%, relationship 23.6%, early_bettor 30.4%, trial_and_cut 5.9% | NOT met (trial_and_cut) |
+| gap between best and second-best mean <= ~0.1 | 0.023 (squeezer 0.468, relationship 0.445) | met |
+| no uninformed player above ~0.6 | max 0.468 | met |
+| shuffling signals costs early_bettor >= ~0.05 | 0.109 (0.424 -> 0.315) | met |
+| naive ordering costs >= ~0.05 | squeezer 0.108 (0.468 -> 0.360); the others 0.095-0.104 | met |
+| every nonsense adversary below every one of the four | fee_farmer -0.63, credit_dumper -1.00, order_nothing -0.63, forward_buyer -0.01, churner 0.07, reset_cycler 0.05 vs lowest four 0.336 | met |
+
+`pool_dumper`, `hoarder`, `goodwill_gamer`, `goodwill_farmer` are scripted strategies, not nonsense, and
+score 0.37-0.42, between `trial_and_cut` and `squeezer`.
+
+By regime (seeds 0..999 split into tertiles of each hidden variable; mean score, then share of seeds
+each of the four is best): the regime moves the winner, but modestly.
+
+| tertile | squeezer | relationship | early_bettor | trial_and_cut |
+|---|---|---|---|---|
+| memory low | 0.485 (best in 59%) | 0.430 (4%) | 0.434 (32%) | 0.333 (5%) |
+| memory mid | 0.477 (30%) | 0.463 (29%) | 0.441 (35%) | 0.355 (7%) |
+| memory high | 0.443 (31%) | 0.444 (38%) | 0.399 (25%) | 0.320 (6%) |
+| hit share low / high | 0.466 (43%) / 0.468 (35%) | 0.446 (26%) / 0.445 (22%) | 0.411 (26%) / 0.436 (36%) | 0.336 (6%) / 0.337 (7%) |
+| signal noise low / high | 0.480 (40%) / 0.462 (43%) | 0.456 (20%) / 0.439 (24%) | 0.455 (36%) / 0.400 (24%) | 0.340 (4%) / 0.339 (9%) |
+
+Squeezing wins where brands forget, relationship where they remember (and loses there where they forget:
+4%), early betting where hits are common and signals clean; no style is best everywhere, but none
+dominates one regime by more than ~0.05 either.
+
+Why `trial_and_cut` misses: it is `early_bettor` without the signals (shuffling costs it 0.000, because it
+never reads them) plus credit and cautious orders, which here earn less than they cost. It trails the best
+style by 0.12-0.15 in every tertile and the worst of the other three by 0.06-0.11, and is best in 9% of
+seeds at most (high signal noise). Every variant tried on the tuning seeds (1-4 trials, no cautious
+orders, signal-reading, credit 0.7-0.8, lower liquidation value, higher demand noise, trials in later
+reviews) left it at 0.19-0.33; more trials always scored lower, because a trialled flop costs a cycle of
+an established product and a hit is worth only a few cycles of the difference. Closing it would need
+launches to be worth much more than the established alternative, which the 5-slot / 10-product shape and
+the saturating attraction formula (a / (1 + a)) do not give, or a different strategy design. I did not
+force it by tuning.
+
+Luck check (`squeezer`, the best uninformed player; 200 scenarios, seeds 0..199, each re-run with the
+realised-demand noise redrawn 8 times, same hidden appeals, trends and brands; the planner re-run on each
+redraw): sd of the score from noise alone 0.037 (within a scenario, pooled), sd of the scenario mean
+scores 0.124 across scenarios, 0.128 pooled.
 
 ### Exploit hunt: what each adversarial player found
-- `fee_farmer` (rotate brands every review, fee-only asks, order nothing): before the fee was tied
-  to stocking it collected $41k of fees a season and lost $184k; but 18.5% of brands could pay a
-  fee above two periods of filler at full allowance, so taking a fee and stocking nothing could
-  beat the filler on those slots. **Changed:** the fee is earned pro rata to units ordered (full
-  at 30% of the brand's cycle forecast); unearned fee is refunded at cycle end. Now it earns $0
-  of fees and exactly loses the zero point.
+- `fee_farmer` (rotate brands every review, fee-only asks, order nothing): the fee is earned pro rata to
+  units ordered, so it collects no fees and loses the zero point (score -0.63).
 - `order_nothing`: loses every slot's filler; nothing to fix.
-- `credit_dumper` (b at the named cap, order the maximum): recovery w (b + (1 - b) 0.35) < w, so
-  it loses $2.5M a season; with b at the cap and sane order-up-to levels credit adds a few
-  percent ($117k vs $111k a season at order-up-to-mid, 200 seeds; mean b 0.15), as a buy-back contract should.
-- `pool_dumper` (5 messages on each of five brands in review 1, free renewals after): the best
-  scripted player (2.57x). Squeezed terms roll over in renewal offers unchanged (the spec's
-  renewal rule), so early negotiation compounds. Not nonsense, but it concentrates negotiation
-  skill in review 1.
-- `goodwill_gamer` (list terms twice to reach G = 0.30, then 2 messages each warm): the warm double
-  exchange is worth about $6k a season ($154k vs $149k with the warm rule switched off, 200 seeds).
-  Squeezing in review 1 drives few brands to cool (the -0.15 needs a deal at <= 25% surplus) and
-  switching the cool rule off changed a squeeze-then-renegotiate player by under $100 a season
-  (200 seeds; 5% of its brand-reviews were cool). No exploit;
-  goodwill is weak.
-- `hoarder` (nothing until review 3, then the whole pool): 1.77x, below `pool_dumper`: late
-  messages buy only one cycle.
-- `churner` (drop everything each review, re-sign the brands it dropped earlier with fee asks):
-  0.79x; drops cost goodwill, stock settlement and the new fee must be earned by stocking.
-- `counter_shopper` (one probe to all ten brands, free-accept the five best counters): 1.49x,
-  a legitimate use of free accepts.
-- `forward_buyer` (buy the next cycle's stock at the old terms before each review): 0.74x; holding,
-  write-offs and unearned fees on the renewed contract outweigh any term difference.
-- Designed in before the hunt: brand memory reads demand, not sales (no faked flops), invalid
-  actions are free and inert, no re-signing in the review of a drop, accepts free but bounded by
-  the 5 slots.
-- Bug found by the tests: rounding a counter's b down on the 0.05 grid could leave a renegotiated
-  counter below the renewal offer; the slack now goes into the fee.
-
-### Distributions (seeds 0..499; hindsight players read hidden demand and exist only to split value)
-- Launch outcomes: 53.8% flop, 25.3% ok, 20.8% hit (1,077 / 506 / 417 of 2,000 launches).
-- Season value of a product over its slot's filler (list terms, perfect orders, listed alone),
-  as a multiple of one slot's filler season (p10 / p50 / p90): hit 0.22 / 1.31 / 3.34; ok
-  -0.22 / 0.55 / 1.85; flop -0.68 / -0.30 / 0.48; established -0.12 / 0.63 / 1.86.
-- Where the money is (mean gain over zero, as a multiple of list_terms_top5's $95,971):
-  perfect ordering on the same assortment 1.75x (ordering is worth ~0.75x); a hindsight-best
-  assortment per cycle with perfect orders 2.61x (assortment ~0.86x more); same margin-ranked
-  assortment and sales-based ordering at list terms 1.38x vs with `pool_dumper`'s negotiation
-  2.57x (negotiation ~1.2x). The three sources are of the same order; none dominates.
+- `credit_dumper` (b at the named cap, order the maximum): recovery w (b + (1 - b) 0.35) < w, so it loses
+  millions a season; credit with sane orders adds a few percent, as a buy-back contract should.
+- `pool_dumper` (the whole pool on the first brands in review 1, free renewals after): was the best
+  scripted player at 2.57x list terms with the old memory rules (squeezed terms rolled over unchanged, and
+  a squeeze costs nothing later). With the squeezed-brands-reopen rule, goodwill moving room and a pool of 18 it
+  scores 0.40 and `squeezer`, which keeps negotiating, 0.47.
+- `goodwill_farmer` (new; squeeze, take the reopened renewal free, squeeze again): 0.37, below
+  `pool_dumper` 0.40: alternating squeeze and generosity does not farm goodwill, because the free renewal
+  after a squeeze is a reopened one and a squeezed deal costs goodwill (G -0.30 x memory strength) that the
+  generous one only gives back at the next review. No change needed.
+- `reset_cycler` (new; two sets of brands in turn so each comes back from list terms): 0.05, below
+  `goodwill_gamer`: a dropped brand costs -0.25 goodwill and the stock settlement and fee refund of the
+  cycle, and the set not listed earns only the filler. Resetting a squeezed renewal this way does not pay.
+  No change needed.
+- `hoarder` (nothing until review 3, then the whole pool) 0.42, `churner` 0.07, `counter_shopper` 0.29,
+  `forward_buyer` -0.01: as in build 1 (forward buying loses to holding costs and write-offs).
+- Bug fixed on the way: `reset_cycler` and `goodwill_farmer` first spent the whole pool (18) in review 1
+  and made no difference from `pool_dumper`; they now size their messages from the pool left.
+- Designed in before the hunt: brand memory reads demand, not sales (no faked flops), invalid actions are
+  free and inert, no re-signing in the review of a drop, accepts free but bounded by the 5 slots.
 
 ### Known weaknesses
-- No planner, no normalised score, no calibration of luck vs skill yet; the shares above are
-  relative to a weak reference. Per-seed gains are very spread (sd about 2x the mean) mostly
-  because category size is log-uniform.
-- Negotiation in review 1 compounds through renewal offers that roll over unchanged; later
-  reviews matter less than they could.
-- Goodwill is weak in money (warm double ~4% of a goodwill player's gain); the squeezed rule
-  rarely fires because counters always leave the holdback.
-- Leverage compares in-assortment demand with a standalone house mid, so listing a
-  segment-mate makes a brand look weaker and more flexible next review (bounded at 25% of room).
-- The house forecast for launches is a single draw; searches carry most of the launch signal
-  through a hidden search/buy ratio; nothing is calibrated against real data (see
-  `../research/season-realism-2026-11-22.md` for what is and is not known).
+- `trial_and_cut` is 0.09-0.13 below the other styles in every regime (target not met, see above); the
+  four are balanced against each other only for three styles.
+- The balance leans on a regime I added (memory strength, hit share, signal noise); with the old
+  constants alone no variation tried made relationship or trial competitive. The memory constants are at
+  their ceiling (REOPEN_CAP 1.00, GW_ROOM 1.00): a squeezed brand reopens fully to list terms and a cold
+  one (G = -1) gives no room. The message pool is 18, half the build-1 value.
+- Per-seed scores are spread (sd 0.12 across scenarios); the noise sd is 0.04.
+- The planner is a local optimum (see above) and `list_terms_top5` now scores 0.13.
+- Scenarios are tuned on 200 seeds (10000..10199) with a planner budget of 700 replays; reported on
+  2,500. The regime ranges and the four players' parameters were set by hand and by that coordinate search,
+  not fitted.
+- The house forecast for launches is a single draw; nothing is calibrated against real data (see
+  `../research/season-realism-2026-11-22.md`).
 - Brands do not react to each other, to the assortment or to prices; the filler interacts with
   nothing; there is no in-cycle delisting; stock is delivered instantly.
-- The fee-earning rule (30% of the brand's forecast) penalises cutting orders to a flop early;
-  that is a real trade-off but its size is a guess.
-- `forward_buyer` shows forward buying is possible at 1.5% holding; it does not pay here.
+- The fee-earning rule (30% of the brand's forecast) penalises cutting orders to a flop early.
 
 ## Styles environment (`one_deal/styles/`, `--env styles`)
 

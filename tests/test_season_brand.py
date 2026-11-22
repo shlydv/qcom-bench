@@ -19,6 +19,7 @@ def prod(seed=0, pid="P4", **over):
 
 
 def talks(p, G=0.0, qb=None, renewal=None, **mem):
+    mem.setdefault("strength", 1.0)
     m = BrandMemory(qb=qb if qb is not None else float(p.house_mid), G=G, **mem)
     return ReviewTalks(p, m, 1, renewal_prev=renewal)
 
@@ -216,3 +217,81 @@ def test_renewal_counters_never_below_the_renewal_offer():
                 if d.kind == "counter" and d.counter.F < p.F_cap:
                     assert tk.conc(d.counter) >= tk.C0 - 1e-6
                     assert tk.conc(d.counter) <= tk.target(tk.n) + 1e-3
+
+
+# ---------------------------------------------------------------- build 2: memory rules
+
+def test_reopen_share_by_hand():
+    h, mx, cold, cap = B.REOPEN_HEALTHY, B.REOPEN_MAX, B.REOPEN_COLD, B.REOPEN_CAP
+    assert B.reopen_share(1.0, 0.0) == 0.0                       # left all its room, neutral: unchanged
+    assert B.reopen_share(h, 0.0) == 0.0 and B.reopen_share(h + 0.01, 0.3) == 0.0
+    assert B.reopen_share(0.0, 0.0) == pytest.approx(min(cap, mx))   # squeezed to nothing: most
+    half = B.reopen_share(h / 2, 0.0)                                  # linear in the shortfall
+    assert half == pytest.approx(min(cap, mx / 2))
+    assert B.reopen_share(1.0, -0.5) == pytest.approx(min(cap, cold * 0.5))   # cold goodwill alone
+    assert B.reopen_share(0.0, -1.0) == pytest.approx(min(cap, mx + cold))
+    assert B.reopen_share(0.0, -1.0, strength=0.0) == 0.0               # a no-memory scenario
+    assert B.reopen_share(h / 2, 0.0, strength=0.5) == pytest.approx(min(cap, 0.5 * mx / 2))
+
+
+def test_squeezed_brand_reopens_and_healthy_brand_does_not():
+    p = prod()
+    base = talks(p)
+    prev = round_for_brand(STerms(p.w0 - 0.05, 0.3 * base.S, 0.0, 0.0))
+    # healthy surplus, goodwill 0, no leverage: unchanged
+    ok = talks(p, renewal=prev, last_surplus=1.0)
+    assert ok.opening == prev and ok.reopen == 0.0
+    # squeezed to nothing: the offer moves REOPEN_MAX of the way back to list terms (brand rounding)
+    sq = talks(p, renewal=prev, last_surplus=0.0)
+    back = min(B.REOPEN_CAP, B.REOPEN_MAX)
+    want = round_for_brand(B.along(prev, sq.list_terms, back))
+    assert sq.opening == STerms(want.w, want.F, want.r, min(want.b, sq.b_cap))
+    assert sq.opening.w > prev.w and sq.opening.F < prev.F
+    assert sq.conc(sq.opening) < sq.conc(prev)
+    # never so bad that the brand prefers losing the listing to its previous terms
+    assert sq.S >= sq.conc(prev) - 1e-6
+    # hit leverage and reopening compound: 1 - (1 - tough)(1 - reopen)
+    both = talks(p, renewal=prev, last_surplus=0.0, tough=0.2)
+    back2 = 1 - (1 - 0.2) * (1 - sq.reopen)
+    want2 = round_for_brand(B.along(prev, both.list_terms, back2))
+    assert both.opening == STerms(want2.w, want2.F, want2.r, min(want2.b, both.b_cap))
+    # negative goodwill alone reopens too
+    cold = talks(p, G=-0.5, renewal=prev, last_surplus=1.0)
+    assert cold.reopen == pytest.approx(B.reopen_share(1.0, -0.5)) and cold.reopen > 0
+    # the harder the squeeze, the further back
+    mid = talks(p, renewal=prev, last_surplus=B.REOPEN_HEALTHY / 2)
+    assert 0 < mid.reopen < sq.reopen
+
+
+def test_goodwill_scales_the_room():
+    p = prod(walkaway_share=0.8)
+    cold, flat, warm = talks(p, G=-0.5), talks(p, G=0.0), talks(p, G=0.5)
+    room = flat.A - flat.V_B
+    assert flat.S == pytest.approx(room)
+    assert warm.S == pytest.approx(room * (1 + B.GW_ROOM * 0.5))
+    assert cold.S == pytest.approx(room * (1 - B.GW_ROOM * 0.5))
+    assert cold.S < flat.S < warm.S
+    # bounded by the brand's margin cap
+    rich = talks(prod(walkaway_share=0.0), G=1.0)
+    assert rich.S == pytest.approx(B.ROOM_MAX_SHARE * rich.A)
+
+
+def test_memory_strength_scales_goodwill_moves():
+    m = BrandMemory(qb=1.0, strength=0.5)
+    m.bump(1, "generous_deal", 0.2)
+    assert m.G == pytest.approx(0.1) and m.events[-1][2] == pytest.approx(0.1)
+    m0 = BrandMemory(qb=1.0, strength=0.0)
+    m0.bump(1, "dropped", -0.25)
+    assert m0.G == 0.0
+
+
+def test_leverage_compares_with_the_assortment_expectation():
+    p = prod(expansion_minded=False)
+    t, f = leverage(p, p.house_mid)                       # default: the standalone house mid
+    assert (t, f) == (0.0, 0.0)
+    t, f = leverage(p, 0.5 * p.house_mid, expected=0.5 * p.house_mid)   # meeting a shared-assortment expectation
+    assert (t, f) == (0.0, 0.0)
+    t, f = leverage(p, 0.5 * p.house_mid)                 # the old comparison would call it weak
+    assert f > 0 and t == 0.0
+    t, f = leverage(p, 1.5 * p.house_mid, expected=p.house_mid)
+    assert t == pytest.approx(min(B.LEV_MAX, B.LEV_SLOPE * (1.5 - 1.0 - B.LEV_BAND)))

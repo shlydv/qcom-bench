@@ -120,7 +120,7 @@ class SeasonEpisode:
     def __init__(self, scenario: Union[int, SeasonScenario]):
         self.s = scenario if isinstance(scenario, SeasonScenario) else generate(scenario)
         s = self.s
-        self.mem = {pid: BrandMemory(qb=s.product(pid).qb0) for pid in s.product_ids}
+        self.mem = {pid: BrandMemory(qb=s.product(pid).qb0, strength=s.memory_strength) for pid in s.product_ids}
         self.t = 1
         self.review = 0                   # 1, 2, 3 while in / after that review
         self.phase = "review"
@@ -154,7 +154,7 @@ class SeasonEpisode:
                     dem = [rec["products"][pid]["demand"] for rec in self.periods[-CYCLE:]]
                     rate = sum(dem) / len(dem)
                     m.qb += FORECAST_LEARN * (rate - m.qb)
-                    m.tough, m.flex = leverage(prod, rate)
+                    m.tough, m.flex = leverage(prod, rate, s.house_expected(prev)[pid])
                     m.drift = 0.0
                     if c.surplus_share >= GW_SURPLUS_GOOD:
                         m.bump(j, "generous_deal", GW_STEP)
@@ -303,6 +303,7 @@ class SeasonEpisode:
             self.contracts.append(c)
             self.listed[pid] = c
             self.mem[pid].last_deal = c.terms
+            self.mem[pid].last_surplus = c.surplus_share
             self.ledger[self.t][pid]["listing_fee"] += c.terms.F
         self.phase = "orders"
         return {"review": j, "listed": {pid: c.terms.as_dict() for pid, c in self.listed.items()},
@@ -501,7 +502,13 @@ class SeasonEpisode:
                     + items["filler"])
         return tot
 
-    def result(self) -> dict:
+    def profit(self) -> float:
+        return sum(self.period_profit(t) for t in range(1, PERIODS + 1))
+
+    def result(self, score: bool = True, planner_profit: Optional[float] = None) -> dict:
+        """Everything about the season. With score=True (default) it adds `planner_profit` and
+        `score` = (profit - zero_point) / (planner_profit - zero_point), clipped to [-1, 1.5]; the
+        planner is looked up (computed once per scenario, about a second) unless given."""
         s = self.s
         per_period = []
         for t in range(1, PERIODS + 1):
@@ -528,7 +535,7 @@ class SeasonEpisode:
         units = sum(p["units"] for p in per_product.values())
         filler_slot_periods = sum(r["filler_slots"] for r in self.periods)
         retail = sum(p["retail_revenue"] for p in per_period)
-        return {
+        out = {
             "seed": s.seed, "finished": self.phase == "done", "profit": profit, "zero_point": s.zero_point,
             "profit_over_zero": profit - s.zero_point, "filler_profit": filler_total,
             "per_period": per_period, "per_product": per_product,
@@ -548,3 +555,9 @@ class SeasonEpisode:
             "deals": [c.as_dict(s.product(c.pid).c, s.product(c.pid).p) for c in self.contracts],
             "settlements": list(self.settlements),
         }
+        if score:
+            from .planner import planner_profit as _pp, score_of
+            pp = planner_profit if planner_profit is not None else _pp(s)
+            out["planner_profit"] = pp
+            out["score"] = score_of(profit, s.zero_point, pp)
+        return out

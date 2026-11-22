@@ -46,9 +46,9 @@ UNLISTED_DRIFT = 0.05      # per later review, for an unlisted brand whose appea
 UNLISTED_TREND = 0.02      # |rho| above this counts as rising or fading
 UNLISTED_DRIFT_MAX = 0.15
 ROOM_MAX_SHARE = 0.95      # S never exceeds this share of A (the brand keeps some margin)
-GW_SURPLUS_GOOD = 0.50     # deal left the brand at least this share of its room: G += GW_STEP
-GW_SQUEEZED = 0.25         # deal left the brand at most this share of its room: G -= GW_STEP
-GW_STEP = 0.15
+GW_SURPLUS_GOOD = 0.90     # deal left the brand at least this share of its room: G += GW_STEP
+GW_SQUEEZED = 0.70         # deal left the brand at most this share of its room: G -= GW_STEP
+GW_STEP = 0.30
 GW_RETURNS_ALARM = 2.0     # credited units above this multiple of kappa*Q_Bc: G -= GW_RETURNS
 GW_RETURNS = 0.20
 GW_DROP = 0.25             # listed last cycle and not renewed: G -= GW_DROP
@@ -56,6 +56,11 @@ GW_HOLD = 0.5              # g_eff = g * (1 - GW_HOLD * G)
 GW_BCAP = 0.15             # b_cap_eff = b_cap + GW_BCAP * G (0.05 grid, down)
 GW_WARM = 0.30             # G >= this: the first engaged exchange of a review counts double
 GW_COOL = -0.30            # G <= this: the first proposal of a review is not productive
+GW_ROOM = 1.00             # goodwill scales the room: S *= 1 + GW_ROOM * G (G in [-1, 1])
+REOPEN_HEALTHY = 1.00      # a last deal that left the brand at least this share of its room renews as is
+REOPEN_MAX = 1.00          # most a squeezed deal reopens toward list terms (before goodwill)
+REOPEN_COLD = 1.00         # extra reopening per unit of negative goodwill
+REOPEN_CAP = 1.00          # total reopening never exceeds this share of the way back to list terms
 
 
 # ---------------------------------------------------------------- term sheet
@@ -161,11 +166,13 @@ class Replier:
 class BrandMemory:
     """What one brand carries across reviews."""
     qb: float                      # own forecast of its units per period
+    strength: float = 1.0          # scenario's memory strength: scales goodwill moves and reopening
     G: float = 0.0                 # goodwill in [-1, 1]
     drift: float = 0.0             # accumulated unlisted drift (+ tougher, - more flexible)
     tough: float = 0.0             # leverage from the last listed cycle (>= 0)
     flex: float = 0.0              # flexibility from the last listed cycle (>= 0)
     last_deal: Optional[STerms] = None
+    last_surplus: float = 1.0      # surplus share of the last deal (1 - C/S at its talks)
     listed_last_cycle: bool = False
     goodwill_path: list = field(default_factory=list)   # (when, G)
     events: list = field(default_factory=list)          # (review, what, delta)
@@ -175,13 +182,24 @@ class BrandMemory:
         return min(max(self.tough - self.flex + self.drift, -FLEX_MAX), LEV_MAX)
 
     def bump(self, review: int, what: str, delta: float):
+        delta *= self.strength
         self.G = min(1.0, max(-1.0, self.G + delta))
         self.events.append((review, what, delta))
 
 
-def leverage(prod: SeasonProduct, demand_rate: float) -> tuple:
-    """(tough, flex) from a listed cycle's mean demand per period against the house mid."""
-    ratio = demand_rate / prod.house_mid
+def reopen_share(surplus_share: float, G: float, strength: float = 1.0) -> float:
+    """Share of the way back to list terms a renewal offer moves because the last deal squeezed the
+    brand or goodwill is negative. Zero for a healthy surplus (>= REOPEN_HEALTHY of its room) with
+    G >= 0. Linear in the shortfall: a deal that left the brand nothing reopens REOPEN_MAX."""
+    squeeze = REOPEN_MAX * min(1.0, max(0.0, (REOPEN_HEALTHY - surplus_share) / REOPEN_HEALTHY))
+    cold = REOPEN_COLD * max(0.0, -G)
+    return min(REOPEN_CAP, strength * (squeeze + cold))
+
+
+def leverage(prod: SeasonProduct, demand_rate: float, expected: Optional[float] = None) -> tuple:
+    """(tough, flex) from a listed cycle's mean demand per period against what the house forecast
+    implies for the assortment the product was listed in (default: its standalone house mid)."""
+    ratio = demand_rate / (prod.house_mid if expected is None else expected)
     tough = flex = 0.0
     if ratio > 1.0 + LEV_BAND:
         tough = min(LEV_MAX, LEV_SLOPE * (ratio - 1.0 - LEV_BAND))
@@ -222,12 +240,16 @@ class ReviewTalks:
         self.b_cap = min(1.0, max(0.0, floor05(pr.b_cap + GW_BCAP * mem.G)))
         self.g = min(0.6, max(0.02, pr.holdback * (1.0 - GW_HOLD * mem.G)))
         self.list_terms = STerms(pr.w0, 0.0, 0.0, 0.0)
-        S = min((self.A - self.V_B) * (1.0 - mem.pressure), ROOM_MAX_SHARE * self.A)
+        S = min((self.A - self.V_B) * (1.0 - mem.pressure) * (1.0 + GW_ROOM * mem.G),
+                ROOM_MAX_SHARE * self.A)
         self.renewal = renewal_prev is not None
+        self.reopen = 0.0
         if renewal_prev is not None:
             # never so tough that the brand prefers losing the listing to its previous terms
             S = max(S, self.conc(renewal_prev))
-            R = round_for_brand(along(renewal_prev, self.list_terms, mem.tough))
+            self.reopen = reopen_share(mem.last_surplus, mem.G, mem.strength)
+            back = 1.0 - (1.0 - mem.tough) * (1.0 - self.reopen)   # hit leverage, then reopening
+            R = round_for_brand(along(renewal_prev, self.list_terms, back))
             R = STerms(R.w, R.F, R.r, min(R.b, self.b_cap))
         else:
             R = self.list_terms
@@ -244,7 +266,14 @@ class ReviewTalks:
         self.done = False
         self.deal: Optional[STerms] = None
         self.outcome: Optional[str] = None   # deal | no_deal | not_renewed
-        self.replier = Replier((pr.reply_seed + 7919 * review) & 0xFFFFFFFF)
+        self._replier_seed = (pr.reply_seed + 7919 * review) & 0xFFFFFFFF
+        self._replier: Optional[Replier] = None
+
+    @property
+    def replier(self) -> Replier:
+        if self._replier is None:      # seeding a Random per brand per review is slow; do it on use
+            self._replier = Replier(self._replier_seed)
+        return self._replier
 
     # -- helpers
     def conc(self, x: STerms) -> float:
