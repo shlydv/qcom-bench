@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from .agent import DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, add_usage, check_env, new_usage_totals, run_episode
+from .agent import DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, add_usage, check_env, default_max_tool_calls, new_usage_totals, run_episode
 from .baselines import BASELINES
 from .env import Episode
 from .scenario import generate
@@ -134,7 +134,7 @@ def run_many(client, seeds: Iterable[int], out_dir, *, workers: int = 4,
         from .styles.scenario import check_styles
         styles = check_styles(styles)
     if max_tool_calls is None:
-        max_tool_calls = DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
+        max_tool_calls = default_max_tool_calls(env)
     clash = env_clash(out_dir, env, styles)
     if clash:
         raise EnvMismatch(f"refusing to run: {clash}. Use a new run folder.")
@@ -366,6 +366,9 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
     envs = sorted({record_env(r) for r in recs})
     if len(envs) > 1:
         return f"{run_dir / EPISODES} mixes environments ({', '.join(envs)}); no report"
+    if envs == ["season"]:
+        return season_report(run_dir, recs, with_baselines, price_in_miss=price_in_miss,
+                             price_in_hit=price_in_hit, price_out=price_out)
     if envs == ["shelf"]:
         return shelf_report(run_dir, recs, with_baselines, price_in_miss=price_in_miss,
                             price_in_hit=price_in_hit, price_out=price_out)
@@ -596,4 +599,109 @@ def shelf_report(run_dir: Path, recs: list, with_baselines: bool = True, *,
                      f"{_mean([x['messages_used'] for x in res]):>7.2f}"
                      f"{100 * _mean([x['units_share'] for x in res]):>7.1f}%"
                      f"{100 * _mean([x['gmv_share'] for x in res]):>6.1f}%{_mean([x['coverage'] for x in res]):>7.3f}")
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------- season report
+
+SEASON_BASELINES = ("squeezer", "relationship", "early_bettor", "simple_haggler", "list_terms_top5")
+SEASON_ABANDON_REASONS = ("text_only", "tool_call_cap", "context_full", "episode_timeout", "agent_stopped",
+                          "max_turns", "timeout")
+
+
+def season_baseline_rows(seeds: list) -> list:
+    """The scripted season players on `seeds` through the engine (no tools): (name, [result dict])."""
+    from .season.env import SeasonEpisode
+    from .season.registry import all_players
+    from .season.scenario import generate as season_generate
+    pl = all_players()
+    scen = [season_generate(sd) for sd in seeds]
+    return [(name, [pl[name](SeasonEpisode(s)).result() for s in scen]) for name in SEASON_BASELINES]
+
+
+def season_report(run_dir: Path, recs: list, with_baselines: bool = True, *,
+                  price_in_miss: Optional[float] = None, price_in_hit: Optional[float] = None,
+                  price_out: Optional[float] = None) -> str:
+    latest = latest_by_seed(recs)
+    dup = len(recs) - len(latest)
+    allr = [latest[k] for k in sorted(latest)]
+    errs = [r for r in allr if r.get("status") == "error"]
+    ok = [r for r in allr if r.get("status") != "error"]
+    models = sorted({str(r.get("model")) for r in allr})
+    tok = token_lines(recs, price_in_miss, price_in_hit, price_out,
+                      n_errored=sum(r.get("status") == "error" for r in recs), n_superseded=dup)
+    L = [f"run: {run_dir}   env: season   model: {', '.join(models)}",
+         f"episodes: {len(allr)} seeds ({len(ok)} scored, {len(errs)} errored and excluded from "
+         f"every score statistic{f'; {dup} superseded lines ignored' if dup else ''})"]
+    if not ok:
+        L.append("no scored episodes")
+        return "\n".join(L + tok)
+    n = len(ok)
+    sc = [r["score"] for r in ok]
+    L.append(f"score: mean {_mean(sc):.3f}  median {statistics.median(sc):.3f}  (score = (profit - zero point) / "
+             f"(reference profit - zero point), clipped to [-1, 1.5]; abandoned seasons are completed by the default "
+             f"'close reviews, order nothing' and scored)")
+    L.append(f"share score >= 0.5: {_pct(sum(x >= 0.5 for x in sc), n)}   >= 0.8: {_pct(sum(x >= 0.8 for x in sc), n)}"
+             f"   <= 0: {_pct(sum(x <= 0 for x in sc), n)}   < 0: {_pct(sum(x < 0 for x in sc), n)}")
+    L.append(f"profit over zero point: mean ${_mean([r['profit_over_zero'] for r in ok]):,.0f}   reference profit "
+             f"over zero: mean ${_mean([r['reference_profit'] - r['zero_point'] for r in ok]):,.0f}")
+    by_rev = [[r["messages_by_review"].get(str(j), r["messages_by_review"].get(j, 0)) for r in ok] for j in (1, 2, 3)]
+    L.append("messages used: mean " + f"{_mean([r['messages_used'] for r in ok]):.2f} of "
+             f"{ok[0]['scenario']['public']['message_pool']}   by review (r1/r2/r3): "
+             + "/".join(f"{_mean(x):.1f}" for x in by_rev))
+    out = {k: sum(r["launch_outcomes"][k] for r in ok) for k in ("hit", "ok", "flop")}
+    from .season.scenario import N_LAUNCHES
+    L.append(f"launches listed per season: mean {_mean([r['launches_listed'] for r in ok]):.2f} (of {N_LAUNCHES} "
+             f"available); outcomes of the launches listed: hit {out['hit']}, ok {out['ok']}, flop {out['flop']}")
+    L.append(f"units: mean {_mean([r['units'] for r in ok]):,.0f}   lost sales: mean {_mean([r['lost_sales'] for r in ok]):,.0f}"
+             f"   leftover units: mean {_mean([r['leftover_units'] for r in ok]):,.0f}   write-off: mean "
+             f"${_mean([r['write_off'] for r in ok]):,.0f}   stock-out periods: mean "
+             f"{_mean([r['stockout_periods'] for r in ok]):.1f}")
+    deals = [d for r in ok for d in r["deals"]]
+    L.append(f"deals: {len(deals)} ({len(deals) / n:.1f} per season)   mean brand surplus share "
+             f"{_mean([d['brand_surplus_share'] for d in deals]):.3f} (share of its room the brand keeps; lower = "
+             f"squeezed harder)   renewals {_pct(sum(d['renewal_talks'] for d in deals), len(deals))}   mean messages "
+             f"per deal {_mean([d['messages'] for d in deals]):.2f}")
+    ab = [r for r in ok if r.get("abandoned")]
+    reasons = {}
+    for r in ab:
+        reasons[r.get("abandon_reason")] = reasons.get(r.get("abandon_reason"), 0) + 1
+    L.append(f"abandoned (completed by default and scored): {len(ab)} ("
+             + (", ".join(f"{k} {v}" for k, v in sorted(reasons.items(), key=lambda kv: str(kv[0]))) or "none")
+             + f")   errors: {len(errs)}")
+    if errs:
+        L.append(f"  first error (seed {errs[0]['seed']}): {(errs[0].get('error') or '')[:160]}")
+    calls = sum(r["tool_calls_total"] for r in ok)
+    terr = sum(r["tool_errors"] for r in ok)
+    L.append(f"tool calls per episode: mean {calls / n:.2f}   tool errors: {terr} "
+             f"({_pct(terr, calls)} of calls)   text-only turns: {sum(r.get('text_only_turns', 0) for r in ok)}")
+    by_tool = {}
+    for r in ok:
+        for k, v in r["tool_calls"].items():
+            by_tool[k] = by_tool.get(k, 0) + v
+    L.append("calls by tool: " + ", ".join(f"{k} {v}" for k, v in sorted(by_tool.items())))
+    L.extend(tok)
+    lat = [x for r in ok for x in (r.get("latency_s") or {}).get("model_calls", [])]
+    if lat:
+        L.append(f"latency per model call: mean {_mean(lat):.3f}s  max {max(lat):.3f}s   "
+                 f"API retries: {sum(r.get('api_retries', 0) for r in ok)}")
+    L.append("histogram of scores:")
+    for label, pred in HIST_BINS:
+        c = sum(1 for x in sc if pred(x))
+        L.append(f"  {label:>8} | {'#' * round(50 * c / n):<50} {c:5d} ({_pct(c, n)})")
+    if with_baselines:
+        seeds = [r["seed"] for r in ok]
+        L.append(f"scripted season players on the same {len(seeds)} seeds (engine, no tools):")
+        L.append(f"  {'player':<16}{'mean':>7}{'median':>8}{'<0':>7}{'msgs':>7}{'launches':>10}{'lost':>9}{'writeoff':>10}")
+        for name, res in season_baseline_rows(seeds):
+            s2 = [x["score"] for x in res]
+            nl = []
+            from .season.scenario import generate as season_generate
+            for sd, x in zip(seeds, res):
+                sc_ = season_generate(sd)
+                nl.append(len({pid for pid, pp in x["per_product"].items()
+                               if pp["periods_listed"] and sc_.product(pid).launch}))
+            L.append(f"  {name:<16}{_mean(s2):>7.3f}{statistics.median(s2):>8.3f}{_pct(sum(x < 0 for x in s2), len(s2)):>7}"
+                     f"{_mean([x['messages_used'] for x in res]):>7.1f}{_mean(nl):>10.2f}"
+                     f"{_mean([x['lost_sales'] for x in res]):>9,.0f}{_mean([x['write_off'] for x in res]):>10,.0f}")
     return "\n".join(L)

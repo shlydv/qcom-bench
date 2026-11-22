@@ -26,9 +26,17 @@ ENV_MODEL = "ONE_DEAL_MODEL"
 
 # environments the runner can play; the shelf modules are imported lazily, so a copy of the
 # top-level package alone (e.g. the Kaggle payload) still runs one-deal
-ENVS = ("one-deal", "shelf", "styles")
+ENVS = ("one-deal", "shelf", "styles", "season")
 DEFAULT_ENV = "one-deal"
 DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}  # the styles environment uses one-deal's
+SEASON_MAX_TOOL_CALLS = 300  # scripted squeezer / relationship / early_bettor need <= 49 calls through the tools
+
+
+def default_max_tool_calls(env: str) -> int:
+    """The tool-call cap of an environment (one-deal's for any not listed)."""
+    if env == "season":
+        return SEASON_MAX_TOOL_CALLS
+    return DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
 
 
 def check_env(env: str) -> str:
@@ -258,6 +266,52 @@ def _shelf_action_to_call(pid: str, action: dict):
     raise ValueError(f"scripted shelf policy used an action the tools cannot express: {action!r}")
 
 
+def _season_action_to_call(pid: str, action: dict):
+    a = action["action"]
+    if a == "propose":
+        return "propose_terms", {"product": pid, **{k: action[k] for k in
+                                                   ("wholesale_price", "listing_fee", "revenue_share",
+                                                    "unsold_credit")}}
+    if a == "ask":
+        return "ask_brand", {"product": pid, "topic": action["topic"]}
+    if a == "accept":
+        return "accept_offer", {"product": pid}
+    if a == "no_renew":
+        return "no_renew", {"product": pid}
+    raise ValueError(f"scripted season policy used an action the tools cannot express: {action!r}")
+
+
+def _recording_season_episode(seed):
+    """A SeasonEpisode that logs, in order, every step that was accepted by the engine, every review close
+    and every order round: ("step", pid, action, info), ("close",), ("orders", orders, opened_review)."""
+    from .season.env import SeasonEpisode
+
+    class _RecordingSeasonEpisode(SeasonEpisode):
+        def __init__(self, sd):
+            super().__init__(sd)
+            self.events: list = []
+
+        def step_action(self, pid, action):
+            res = super().step_action(pid, action)
+            if res.info["kind"] != "error":
+                self.events.append(("step", pid, dict(action), res.info))
+            return res
+
+        def close_review(self):
+            res = super().close_review()
+            if "error" not in res:
+                self.events.append(("close",))
+            return res
+
+        def place_orders(self, orders):
+            res = super().place_orders(orders)
+            if "error" not in res:
+                self.events.append(("orders", dict(orders), self.phase == "review"))
+            return res
+
+    return _RecordingSeasonEpisode(seed)
+
+
 def _recording_shelf_episode(seed):
     """A ShelfEpisode that records every message that reached a brand (pid, action, info)."""
     from .shelf.env import ShelfEpisode
@@ -294,6 +348,9 @@ class ScriptedChatClient:
         if env == "shelf":
             self._init_shelf(policy, seed)
             return
+        if env == "season":
+            self._init_season(policy, seed)
+            return
         if env == "styles":
             from .styles.baselines import STYLE_PLAYERS
             from .styles.env import RecordingStyledEpisode
@@ -305,6 +362,74 @@ class ScriptedChatClient:
         fn = BASELINES[policy] if isinstance(policy, str) else policy
         shadow = fn(_RecordingEpisode(seed))
         self.plan = shadow.actions
+
+    # ------------------------------------------------------------ season
+    def _init_season(self, policy, seed):
+        """Season: the policy's whole season (every message that reached a brand, every review close and
+        every order round, in order) becomes one tool call per turn. Turn 1 also calls three free
+        information tools and each review's first turn get_offers (what a model typically reads). Invalid
+        actions made on purpose by the adversaries are left out: they were free and moved nothing."""
+        from .season.registry import all_players
+        fn = all_players()[policy] if isinstance(policy, str) else policy
+        shadow = fn(_recording_season_episode(seed))
+        self.steps = []   # (tool calls of the turn, the info dict to check or None)
+        new_review = True
+        for ev in shadow.events:
+            if ev[0] == "step":
+                _, pid, action, info = ev
+                calls = [_season_action_to_call(pid, action)]
+                if new_review:
+                    calls.insert(0, ("get_offers", {}))
+                    new_review = False
+                self.steps.append((calls, info))
+            elif ev[0] == "close":
+                calls = [("close_review", {})]
+                if new_review:
+                    calls.insert(0, ("get_offers", {}))
+                self.steps.append((calls, None))
+                new_review = False
+            else:
+                self.steps.append(([("place_orders", {"orders": dict(ev[1])})], None))
+                if ev[2]:   # the period opened a review
+                    new_review = True
+        if self.call_forecast:
+            first = [("get_season", {}), ("get_history", {}), ("get_searches", {})]
+            if self.steps:
+                calls, info = self.steps[0]
+                self.steps[0] = (first + calls, info)
+            else:  # pragma: no cover - every season player closes a review
+                self.steps.append((first, None))
+
+    def _check_season(self, messages):
+        want = self.steps[self.i - 1][1]
+        last = messages[-1] if messages else {}
+        if last.get("role") != "tool":
+            raise RuntimeError("scripted client: expected a tool result")
+        got = json.loads(last["content"])
+        if "error" in got:
+            raise RuntimeError(f"scripted client diverged at step {self.i}: got {got!r}")
+        if want is None:
+            return
+        if want.get("kind") == "not_renewed":
+            if not got.get("noted"):
+                raise RuntimeError(f"scripted client diverged at step {self.i}: got {got!r}")
+            return
+        if got.get("standing") != [want["standing_offer"][k] for k in
+                                   ("wholesale_price", "listing_fee", "revenue_share", "unsold_credit")] \
+                or got.get("pool_left") != want["pool_left"]:
+            raise RuntimeError(f"scripted client diverged at step {self.i}: got {got!r}")
+
+    def _complete_season(self, messages):
+        if self.i > 0:
+            self._check_season(messages)
+        if self.i >= len(self.steps):
+            return {"role": "assistant", "content": "(script finished)", "tool_calls": None}
+        calls = self.steps[self.i][0]
+        self.i += 1
+        self.turn += 1
+        return {"role": "assistant", "content": None, "tool_calls": [
+            {"id": f"call_{self.turn}_{j}", "type": "function",
+             "function": {"name": n, "arguments": json.dumps(a)}} for j, (n, a) in enumerate(calls)]}
 
     # ------------------------------------------------------------ shelf
     def _init_shelf(self, policy, seed):
@@ -369,6 +494,8 @@ class ScriptedChatClient:
     def complete(self, messages: list, tools: list) -> dict:
         if self.env == "shelf":
             return self._complete_shelf(messages)
+        if self.env == "season":
+            return self._complete_season(messages)
         if self.i > 0:
             self._check(messages)
         if self.i >= len(self.plan):
@@ -465,6 +592,15 @@ class _Adapter:
             self.call_tool, self.record_tool_error = call_tool, record_tool_error
             self.nudge = NUDGE
             self.dumps = json.dumps
+        elif env == "season":
+            from .season import tools as sst
+            from .season.brief import NUDGE as SEASON_NUDGE, kickoff as season_kickoff
+            self.ep = sst.SeasonToolEpisode(seed)
+            self.kickoff = season_kickoff(self.ep)
+            self.tool_specs = sst.TOOL_SPECS
+            self.call_tool, self.record_tool_error = sst.call_tool, sst.record_tool_error
+            self.nudge = SEASON_NUDGE
+            self.dumps = lambda r: json.dumps(r, separators=(",", ":"))
         elif env == "shelf":
             from .shelf import tools as st
             from .shelf.env import NUDGE as SHELF_NUDGE, ShelfEpisode, kickoff as shelf_kickoff
@@ -497,7 +633,7 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
     with `abandoned` and `abandon_reason` set."""
     check_env(env)
     if max_tool_calls is None:
-        max_tool_calls = DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
+        max_tool_calls = default_max_tool_calls(env)
     ad = _Adapter(env, seed, styles)
     ep = ad.ep
     messages = [{"role": "system", "content": ep.agent_brief()},
@@ -593,6 +729,8 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
             "messages": messages}
     if env == "shelf":
         return _shelf_record(ep, loop)
+    if env == "season":
+        return _season_record(ep, loop)
     rec = _one_deal_record(ep, loop)
     if env == "styles":
         rec["env"] = "styles"
@@ -706,6 +844,54 @@ def _shelf_record(ep, L: dict) -> dict:
         "usage_totals": L["usage_totals"],
         "latency_s": L["latency_s"],
         "scenario": shelf_scenario_parts(ep.s),
+        "messages": L["messages"],
+    })
+    return rec
+
+
+def _season_record(ep, L: dict) -> dict:
+    """Season episode record. A season the model stopped playing is completed by the fixed default (close
+    open reviews with no further action, order nothing) and scored, flagged abandoned (see
+    season.tools.complete_abandoned)."""
+    from .season.tools import complete_abandoned, season_episode_stats, season_scenario_parts
+    status = L["status"]
+    stopped_at = None
+    if status == "abandoned":
+        stopped_at = complete_abandoned(ep)
+    if status == "error":
+        stats = dict(ep.result(score=False))
+        stats.pop("seed", None)
+        stats["engine_errors"] = stats.pop("errors")
+        sc, outcome = None, "error"
+    else:
+        stats = season_episode_stats(ep)
+        sc = stats["score"]
+        outcome = "abandoned" if status == "abandoned" else "done"
+    rec = {
+        "seed": L["seed"],
+        "env": "season",
+        "model": L["model"],
+        "status": status,
+        "score": sc,
+        "outcome": outcome,
+        "abandoned": status == "abandoned",
+        "abandon_reason": L["reason"],
+        "abandoned_at": stopped_at,
+        "error": L["error"],
+    }
+    rec.update({k: v for k, v in stats.items() if k != "score"})
+    rec.update({
+        "tool_calls": dict(ep.tool_calls),
+        "tool_calls_total": L["n_calls"],
+        "tool_errors": ep.tool_errors,
+        "text_only_turns": L["text_only"],
+        "model_turns": L["turns"],
+        "api_retries": L["retries"],
+        "usage": L["usage"],
+        "usage_calls": L["usage_calls"],
+        "usage_totals": L["usage_totals"],
+        "latency_s": L["latency_s"],
+        "scenario": season_scenario_parts(ep.s),
         "messages": L["messages"],
     })
     return rec

@@ -9,7 +9,7 @@ import statistics
 import sys
 from urllib.parse import urlparse
 
-from .agent import (DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, DEFAULT_PASSTHROUGH, ENV_API_KEY, ENV_BASE_URL, ENV_MODEL,
+from .agent import (DEFAULT_ENV, DEFAULT_MAX_TOOL_CALLS, SEASON_MAX_TOOL_CALLS, DEFAULT_PASSTHROUGH, ENV_API_KEY, ENV_BASE_URL, ENV_MODEL,
                     ENVS, HttpChatClient, ScriptedChatClient)
 from .baselines import BASELINES
 from .env import Episode
@@ -224,7 +224,8 @@ def main(argv=None):
     r.add_argument("--extra-body", default=None, help="JSON object merged into every request body")
     r.add_argument("--max-tool-calls", type=int, default=None,
                    help="tool calls per episode before it is abandoned (default: one-deal "
-                        f"{DEFAULT_MAX_TOOL_CALLS['one-deal']}, shelf {DEFAULT_MAX_TOOL_CALLS['shelf']})")
+                        f"{DEFAULT_MAX_TOOL_CALLS['one-deal']}, shelf {DEFAULT_MAX_TOOL_CALLS['shelf']}, "
+                        f"season {SEASON_MAX_TOOL_CALLS})")
     r.add_argument("--episode-timeout", type=float, default=None,
                    help="seconds of wall time per episode, checked before each model call (default none)")
     r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
@@ -253,6 +254,7 @@ def main(argv=None):
     sss = sub.add_parser("season-show", help="season public view, hidden truth and a scripted player's trace")
     sss.add_argument("--seed", type=int, default=0)
     sss.add_argument("--player", default="simple_haggler", help="scripted season player for the trace")
+    sss.add_argument("--agent", action="store_true", help="print the tool-agent brief and kickoff instead")
     rp = sub.add_parser("report", help="summarise a run folder")
     rp.add_argument("run_dir")
     rp.add_argument("--env", choices=ENVS, default=None,
@@ -283,6 +285,13 @@ def main(argv=None):
     elif a.cmd == "season-baselines":
         from .season.show import season_baselines_table
         print(season_baselines_table(a.n, a.seed, a.workers))
+    elif a.cmd == "season-show" and a.agent:
+        from .season.brief import kickoff as season_kickoff
+        from .season.tools import SeasonToolEpisode
+        ep = SeasonToolEpisode(a.seed)
+        print(ep.agent_brief())
+        print("KICKOFF")
+        print(season_kickoff(ep))
     elif a.cmd == "season-show":
         from .season.registry import all_players
         from .season.show import show_season
@@ -329,6 +338,9 @@ def cmd_run(a) -> int:
         elif env == "styles":
             from .styles.baselines import STYLE_PLAYERS
             known = STYLE_PLAYERS
+        elif env == "season":
+            from .season.registry import all_players as season_players
+            known = season_players()
         else:
             known = BASELINES
         if a.scripted not in known:

@@ -6,7 +6,7 @@ a stream-json transcript (system/init, assistant and user events, a final result
 
 Behaviour is set by environment variables (they pass through the driver's environment):
   FAKE_CLAUDE_MODE    "normal" (default) or a mode below; "mode@1,3" applies it to seeds 1 and 3 only
-  FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader; explore_narrow when the MCP
+  FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader; squeezer when ONE_DEAL_ENV=season; explore_narrow when the MCP
                       config sets ONE_DEAL_ENV=shelf, which plays a shelf player)
   FAKE_CLAUDE_DUMP    directory: write argv, env and cwd listing to <dir>/seed_<n>.json
 --effort <level> is accepted (low/medium/high/xhigh/max) and echoed in the init event.
@@ -143,7 +143,10 @@ async def play(opts):
                     emit(result_event("success", True, text, 1))
                     sys.exit(1)
 
-                if srv.get("env", {}).get("ONE_DEAL_ENV") == "shelf":
+                if srv.get("env", {}).get("ONE_DEAL_ENV") == "season":
+                    policy = os.environ.get("FAKE_CLAUDE_POLICY", "squeezer")
+                    turn_calls = [c for c, _info in ScriptedChatClient(policy, seed, env="season").steps]
+                elif srv.get("env", {}).get("ONE_DEAL_ENV") == "shelf":
                     policy = os.environ.get("FAKE_CLAUDE_POLICY", "explore_narrow")
                     turn_calls = [c for c, _info in ScriptedChatClient(policy, seed, env="shelf").steps]
                 else:

@@ -1287,6 +1287,96 @@ memory < 0.5, ~0 above 1.0); early_bettor minus squeezer correlates 0.26 with ho
 early_bettor happened to list. The shuffled reader costs 0.012-0.014 only because the squeezer, the usual
 pick, is displaced by a wrong pick.
 
+### Playing the season with a model (`season/tools.py`, `season/brief.py`, `--env season`)
+
+Thirteen tools (`season.tools.TOOL_SPECS`, run by `season.tools.call_tool` through an explicit allowlist on a
+`SeasonToolEpisode`), the same conventions as the shelf: every argument and the phase are checked before the
+engine runs, so a call that returns `{"error": ...}` uses no message and changes nothing (counted in
+`tool_errors`, calls per tool in `tool_calls`); results are compact JSON (no spaces, short keys, tables as lists
+under a `cols` header, whole dollars). A term sheet in results is `[w, F, r, b]`.
+
+| tool | message | returns |
+|---|---|---|
+| `get_season()` | no | static public facts, call once: slots, pool, festival period and last year's uplift per segment, filler, zero point, and every product (id, name, segment, status, brand type, retail price, list w, forecast low/mid/high, max fee, max order) |
+| `get_status()` | no | phase, period, review, pool left, stock, contracts in force `[w,F,r,b,start]`; in a review the deals signed and slots left |
+| `get_offers()` | no | review only: per product the standing offer, renewal flag, messages used, outcome if over, limits the brand has named |
+| `get_searches(products?)` | no | search counts t = -5..last played period for products and segments (never later periods) |
+| `get_history()` | no | last season in this category: 8 launches and 8 brand renewals |
+| `get_records()` | no | own record: per period and product ordered, sold, sold out, left; period profits; fee refunds; deals. Never demand |
+| `profit_calculator(product, w, F, r, units_per_period, unsold_credit?, order_per_period?, brand_cycle_units?)` | no | cycle profit arithmetic from public numbers and the caller's assumptions: holding cost, fee earned, leftover recovery, gain over the filler |
+| `ask_brand(product, topic)` | **yes** | reply, `result`, `standing`, `brand_left`, `pool_left`, `over`, `deal`, `slots_left`; `mood` (warm / neutral / cool) on counters; `named` limits; `brand_cycle_units` on a volume question |
+| `propose_terms(product, w, F, r, b?)` | **yes** | as above |
+| `accept_offer(product)` | no | the deal at the standing offer (a renewal offer, a counter or list terms); at most 5 per review |
+| `no_renew(product)` | no | only for a product with a renewal offer |
+| `close_review()` | no | listed contracts, ended listings, filler slots; opens the orders phase |
+| `place_orders({pid: units})` | no | the period's `sold` rows `[ordered, sold, sold_out, left]`, period profit, fee refunds, the new period's search counts, then either the next period, the next review's renewal offers, or `done` with the season profit and zero point |
+
+Errors: unknown tool or product, missing or unexpected arguments, non-numbers, out-of-range terms, a tool in the
+wrong phase (the message says which tool to use), a message to a brand whose talks are over, an empty pool (accept
+stays free), a sixth deal in one review, orders for an unlisted product, fractional, negative, boolean or above-cap
+orders, and anything after the season is over (information tools still work).
+
+The brief (`SeasonToolEpisode.agent_brief()`, `cli season-show --agent`) states every rule that affects the score:
+the cycle and review structure, filler, segments splitting demand, the festival, the house forecast as a range
+(wide for launches, and that launches flop, do ok or hit in proportions that differ between categories), search
+data, the four-field term sheet, that the fee is earned only by actually ordering (30% of the brand's own cycle
+forecast, the rest goes back), ordering, holding cost, end-of-listing liquidation and the unsold credit, the
+profit and score formulas, the shared message pool and what each tool costs, how talks with one brand work,
+renewals, and that brands remember how they were treated (what moves a brand, qualitatively). It contains no
+hidden number; it says that how strongly brands remember and how often launches hit differ between categories but
+gives no value. About 7,000 characters. Goodwill is observable only through the brand: every counter carries a
+warm / businesslike / wary sentence (also as `mood`), a warm brand counts the first productive exchange double and
+a cold brand refuses the first proposal of a review (`result: cold`). Not observable: a brand's goodwill while it
+accepts outright, its exact room, and its leverage and drift (they move the room; the signs are only in counters,
+named limits and renewal offers).
+
+A season the model stops playing (two text-only turns, the tool-call cap, context full, `--episode-timeout`; in the
+headless driver also agent_stopped, max_turns, timeout) is completed by a fixed default (`complete_abandoned`): every
+open review is closed with no further action (signed deals of that review stand, open renewals lapse) and every
+period's order is nothing. It is scored like any season, with `abandoned: true`, `abandon_reason`,
+`abandoned_at` {phase, t, review}. API errors are `error` records, excluded from scores.
+
+Through the tools the scripted players need (20 seeds, including three free reads at the start and `get_offers` at
+each review): squeezer mean 46.1 calls (max 49) and 17,124 tool-result characters on average (max 18,539),
+relationship mean 41.3 calls (max 45), 16,719 chars (max 18,350), early_bettor mean 36.3 calls (max 47), 13,380
+chars (max 16,052). The default caps are 300 tool calls (`--max-tool-calls`; the existing 40 / 200 defaults are
+unchanged) and, for the headless driver, `--max-turns 300`, `--episode-timeout 5400`.
+
+```bash
+export ONE_DEAL_BASE_URL=https://api.example.com/v1 ONE_DEAL_MODEL=some-model ONE_DEAL_API_KEY=...
+PYTHONPATH=src python3 -m one_deal.cli run --env season --n 5 --seed 0 --out runs/season-pilot --workers 2 \
+    --episode-timeout 3600
+PYTHONPATH=src python3 -m one_deal.cli run --env season --scripted squeezer --n 50 --out runs/season-demo  # no network
+PYTHONPATH=src python3 -m one_deal.cli report runs/season-pilot [--price-in-miss X --price-in-hit Y --price-out Z]
+python3 scripts/run_claude_headless.py --env season --model claude-haiku-5-5 --n 1 --out runs/claude-season-pilot \
+    --config-dir ~/.claude-one-deal --dry-run
+python3 scripts/run_claude_headless.py --env season --model claude-haiku-5-5 --n 3 --seed 0 \
+    --out runs/claude-season-pilot --config-dir ~/.claude-one-deal --workers 2
+python3 scripts/show_transcript.py runs/season-pilot --seed 0
+```
+
+A run folder never mixes environments (`config.json` records `env`; resume and `--retry-errors` work as for the
+shelf). The headless driver scores a season by replaying the server's call log through `season.tools.call_tool`
+(it must give the same results, else `error`), then completes it by the default if the agent stopped early; the
+gate requires exactly the 13 season tools.
+
+Season records (`env: "season"`): seed, model, status (done / abandoned / error), score, outcome, abandoned,
+abandon_reason, abandoned_at, error; everything `SeasonEpisode.result()` returns (profit, zero_point,
+`reference_profit`, per-period and per-product ledgers, units, lost sales, leftover units, write-off, messages by
+review, deals with terms, goodwill path per brand: hidden, for analysis only); `assortment` (per cycle, each
+product's status and its hidden outcome hit / ok / flop for the report only), `launches_listed`,
+`launch_outcomes`; tool calls by tool, tool errors, token usage and latency; `scenario` {public, hidden}; the
+full message list. `cli report` on a season run prints score (mean, median, bands), profit over the zero point,
+messages by review, launches listed and their outcomes, units, lost sales, leftover, write-off, deal quality
+(mean brand surplus share), abandoned and errors, tool calls, tokens and cost, a histogram, and `squeezer`,
+`relationship`, `early_bettor`, `simple_haggler` and `list_terms_top5` on the same seeds. `show_transcript.py`
+renders a season by review and period.
+
+Nothing here has been run with a real model: the HTTP route was exercised with scripted clients and a fake
+transport, the headless route with the fake `claude` (`tests/test_season_headless.py`); the tools are proven to
+expose everything a legal player uses by playing squeezer, relationship and early_bettor through them with the
+same profit as the engine on 20 seeds each (`tests/test_season_tools.py`).
+
 ### Known weaknesses
 - `trial_and_cut` is 0.09-0.13 below the other styles in every regime (target not met, see above); the
   four are balanced against each other only for three styles.

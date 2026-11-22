@@ -165,8 +165,135 @@ def free_call_line(c: dict) -> str:
     return f"{c['name']}({json.dumps(a) if a else ''}) → {res[:300]}{' …' if len(res) > 300 else ''}"
 
 
+SEASON_MESSAGE_TOOLS = {"ask_brand", "propose_terms"}
+SEASON_FREE_LINES = {"accept_offer", "no_renew", "close_review"}
+
+
+def sterms(x) -> str:
+    """A season term sheet [w, F, r, b]."""
+    w, F, r, b = x
+    return f"w ${w:.2f}, fee ${F:,.0f}, share {100 * r:.1f}%, credit {100 * b:.0f}%"
+
+
+def header_season(ep: dict) -> list[str]:
+    pub, hid = ep["scenario"]["public"], ep["scenario"]["hidden"]
+    f = pub["filler"]
+    out = [f"**Category:** {pub['category']}; {pub['periods']} periods, reviews before periods "
+           f"{', '.join(map(str, pub['review_periods']))}, {pub['slots']} slots, {pub['message_pool']} messages "
+           f"for the season (at most {pub['messages_per_brand_per_review']} per brand per review). An empty slot "
+           f"earns {money(f['profit_per_slot_period'])} a period from the store brand. Festival in period "
+           f"{pub['festival_period']}.", "",
+           "| id | product | segment | status | retail | list w | forecast low / mid / high | hidden outcome |",
+           "|---|---|---|---|---|---|---|---|"]
+    for p in pub["products"]:
+        h = hid["products"][p["id"]]
+        hf = p["house_forecast"]
+        out.append(f"| {p['id']} | {p['product']} | {p['segment']} | {p['status']} | ${p['retail_price']:.2f} "
+                   f"| ${p['list_wholesale_price']:.2f} | {hf['low']:,} / {hf['mid']:,} / {hf['high']:,} "
+                   f"| **{h['kind']}** (trend {h['trend']:+.2f}) |")
+    reg = hid.get("regime") or {}
+    out += ["", "**Hidden from the model:** the outcome column, appeals, trends, brand limits and rooms"
+            + (f"; this scenario's regime: brands' memory strength {reg['memory_strength']:.2f} (0 = forget, 2 = "
+               f"strong), hit share {reg['hit_share']:.2f}, search noise {reg['signal_sigma']:.2f}" if reg else "")
+            + f". All-filler season {money(ep['zero_point'])}; the reference planner makes "
+              f"{money(ep['reference_profit'])}."]
+    return out
+
+
+def free_call_line_season(c: dict) -> str:
+    a, r = c["args"], c["result"] or {}
+    if "error" in r:
+        return f"(error, nothing changed) {c['name']} {json.dumps(a)[:200]} → {r['error'][:200]}"
+    if c["name"] == "profit_calculator" and "profit" in r:
+        x = sterms([a.get("wholesale_price", 0), a.get("listing_fee", 0), a.get("revenue_share", 0),
+                    a.get("unsold_credit", 0)])
+        return (f"calculator {a.get('product')}: {x}, {a.get('units_per_period')} units/period → cycle profit "
+                f"{money(r['profit'])} (gain over filler {r['gain']:+,})")
+    return f"{c['name']}{'(' + json.dumps(a)[:120] + ')' if a else ''}"
+
+
+def render_season(ep: dict, run: Path, think_limit: int | None) -> str:
+    pub = ep["scenario"]["public"]
+    out = [f"# Seed {ep['seed']}: {ep['model']}"
+           f"{' (' + ep['effort'] + ')' if ep.get('effort') else ''}, season", ""]
+    out += header_season(ep)
+    out += ["", "---", ""]
+    steps = steps_claude(ep, run) if "calls" in ep else steps_http(ep)
+    n = 0
+    out += ["## Review 1 (before period 1)", ""]
+    for st in steps:
+        if st["thinking"] and think_limit != 0:
+            out += ["> *Model's thinking:* " + clip(st["thinking"], think_limit).replace("\n", "\n> "), ""]
+        if st["text"].strip():
+            out += ["*Model says:* " + st["text"].strip(), ""]
+        free = [c for c in st["calls"] if c["name"] not in SEASON_MESSAGE_TOOLS | SEASON_FREE_LINES
+                and c["name"] != "place_orders"]
+        if free:
+            out += ["- free: " + "; ".join(free_call_line_season(c) for c in free), ""]
+        for c in (c for c in st["calls"] if c["name"] in SEASON_MESSAGE_TOOLS | SEASON_FREE_LINES
+                  | {"place_orders"}):
+            a, r = c["args"], c["result"] or {}
+            if "error" in r:
+                out += [f"- (tool error, nothing changed) {c['name']} {json.dumps(a)[:200]} → {r['error'][:200]}", ""]
+                continue
+            who = a.get("product", "")
+            if c["name"] in SEASON_MESSAGE_TOOLS:
+                n += 1
+                if c["name"] == "propose_terms":
+                    said = "proposes " + sterms([a["wholesale_price"], a["listing_fee"], a["revenue_share"],
+                                                 a.get("unsold_credit", 0)])
+                else:
+                    said = f"asks about {a.get('topic', '?')}"
+                out.append(f"**Message {n} to {who}: the model {said}**")
+                mood = f" *(mood: {r['mood']})*" if r.get("mood") else ""
+                out.append(f"**Brand:** {r.get('reply', '')}{mood}")
+                tail = f"{r.get('result')}; standing offer {sterms(r['standing'])}; messages left this brand "
+                tail += f"{r.get('brand_left')}, pool {r.get('pool_left')}"
+                if r.get("deal"):
+                    tail = f"**deal** {sterms(r['deal'])}; " + tail
+                out += [f"*({tail})*", ""]
+            elif c["name"] == "accept_offer":
+                out += [f"- **accepts {who}'s standing offer** → {sterms(r['deal']) if r.get('deal') else r}", ""]
+            elif c["name"] == "no_renew":
+                out += [f"- **does not renew {who}**", ""]
+            elif c["name"] == "close_review":
+                ls = ", ".join(f"{pid} ({sterms(x)})" for pid, x in r["listed"].items()) or "nothing"
+                out += [f"- **closes the review**; listed: {ls}"
+                        + (f"; ended: {', '.join(r['ended'])}" if r.get("ended") else ""), "",
+                        f"## Period {r['t']} (orders)", ""]
+            else:  # place_orders
+                orders = ", ".join(f"{k} {v:,}" for k, v in a.get("orders", {}).items()) or "nothing"
+                out.append(f"- **orders:** {orders}")
+                for pid, (o, sold, so, left) in r["sold"].items():
+                    out.append(f"  - {pid}: ordered {o:,}, sold {sold:,}{' (sold out)' if so else ''}, "
+                               f"left {left:,}")
+                out.append(f"  - period profit {money(r['profit'])}")
+                out.append("")
+                if r.get("done"):
+                    out += ["## Season over", ""]
+                elif r.get("next") == "review":
+                    ren = ", ".join(f"{pid} ({sterms(x)})" for pid, x in r["renewals"].items()) or "none"
+                    out += [f"## Review {r['review']} (before period {r['t']})", "", f"Renewal offers: {ren}", ""]
+                else:
+                    out += [f"## Period {r['t']} (orders)", ""]
+    out += ["---", ""]
+    res = (f"**Result:** profit {money(ep['profit'])}; all-filler {money(ep['zero_point'])}; reference "
+           f"{money(ep['reference_profit'])}. **Score {ep['score']:.2f}.** Messages by review "
+           f"{ep.get('messages_by_review')}; units {ep['units']:,}, lost sales {ep['lost_sales']:,}, leftover "
+           f"{ep['leftover_units']:,}, write-off {money(ep['write_off'])}.")
+    if ep.get("abandoned"):
+        res += (f" **Abandoned** ({ep.get('abandon_reason')}) at {ep.get('abandoned_at')}: the rest was played by the "
+                "default (close reviews, order nothing).")
+    out.append(res)
+    for j, cyc in enumerate(ep.get("assortment", []), 1):
+        out.append(f"- cycle {j} assortment: " + ", ".join(f"{d['id']} ({d['status']}, **{d['outcome']}**)" for d in cyc))
+    return "\n".join(out) + "\n"
+
+
 def render(ep: dict, run: Path, think_limit: int | None) -> str:
     env = ep.get("env", "one-deal")
+    if env == "season":
+        return render_season(ep, run, think_limit)
     shelf = env == "shelf"
     pub = ep["scenario"]["public"]
     out = [f"# Seed {ep['seed']}: {ep['model']}"

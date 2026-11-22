@@ -1,5 +1,6 @@
 """MCP server (stdio) that exposes one one-deal episode through exactly the 7 game tools, or (with
-ONE_DEAL_ENV=shelf) one shelf episode through exactly the 8 shelf tools.
+ONE_DEAL_ENV=shelf) one shelf episode through exactly the 8 shelf tools, or (with ONE_DEAL_ENV=season)
+one season through exactly the 13 season tools.
 
 Used by scripts/run_claude_headless.py so that a Claude Code agent with no built-in tools can
 play the game and nothing else. Needs the official `mcp` Python SDK (not a dependency of the
@@ -8,8 +9,8 @@ play the game and nothing else. Needs the official `mcp` Python SDK (not a depen
 Environment (the first two are required; the server refuses to start without them):
   ONE_DEAL_SEED    integer seed of the episode
   ONE_DEAL_RECORD  path of the JSON record file; rewritten atomically after every tool call
-  ONE_DEAL_ENV     "one-deal" (default when unset), "shelf" or "styles" (one-deal's 7 tools on a
-                   brand with a hidden negotiation style)
+  ONE_DEAL_ENV     "one-deal" (default when unset), "shelf", "styles" (one-deal's 7 tools on a
+                   brand with a hidden negotiation style) or "season" (the 13 season tools)
   ONE_DEAL_STYLES  (styles only, optional) comma-separated styles to draw from, default all five
 
 Exposes tools only: no resources, no prompts. Tool names, descriptions and input schemas are
@@ -39,7 +40,7 @@ ENV_SEED = "ONE_DEAL_SEED"
 ENV_RECORD = "ONE_DEAL_RECORD"
 ENV_ENV = "ONE_DEAL_ENV"
 ENV_STYLES = "ONE_DEAL_STYLES"
-ENVS = ("one-deal", "shelf", "styles")
+ENVS = ("one-deal", "shelf", "styles", "season")
 
 
 class ConfigError(ValueError):
@@ -112,11 +113,14 @@ def env_tools(env: str):
     if env == "shelf":
         from one_deal.shelf.tools import TOOL_SPECS as SHELF_SPECS, call_tool as shelf_call
         return SHELF_SPECS, shelf_call
+    if env == "season":
+        from one_deal.season.tools import TOOL_SPECS as SEASON_SPECS, call_tool as season_call
+        return SEASON_SPECS, season_call
     return TOOL_SPECS, call_tool
 
 
 def dumps_result(env: str, result: dict) -> str:
-    return json.dumps(result, separators=(",", ":")) if env == "shelf" else json.dumps(result)
+    return json.dumps(result, separators=(",", ":")) if env in ("shelf", "season") else json.dumps(result)
 
 
 class GameState:
@@ -130,6 +134,9 @@ class GameState:
         if env == "shelf":
             from one_deal.shelf.env import ShelfEpisode
             self.ep = ShelfEpisode(seed)
+        elif env == "season":
+            from one_deal.season.tools import SeasonToolEpisode
+            self.ep = SeasonToolEpisode(seed)
         elif env == "styles":
             from one_deal.styles.env import StyledEpisode
             self.ep = StyledEpisode(seed, styles)
@@ -155,6 +162,8 @@ class GameState:
     def snapshot(self) -> dict:
         if self.env == "shelf":
             return self._shelf_snapshot()
+        if self.env == "season":
+            return self._season_snapshot()
         ep = self.ep
         kinds = [i["kind"] for i in ep.infos]
         extra = {"env": "styles", "style": ep.s.style} if self.env == "styles" else {}
@@ -170,6 +179,27 @@ class GameState:
             "productive_exchanges": ep.brand.n,
             "stalls": kinds.count("stall"),
             "repeated_limits": kinds.count("repeated_limit"),
+            "tool_calls": dict(ep.tool_calls),
+            "tool_calls_total": len(self.calls),
+            "tool_errors": ep.tool_errors,
+            "internal_errors": self.internal_errors,
+            "calls": self.calls,
+            "started_at": self.started_at,
+            "updated_at": _now(),
+            "server_pid": os.getpid(),
+        }
+
+    def _season_snapshot(self) -> dict:
+        ep = self.ep
+        return {
+            "env": "season",
+            "seed": self.seed,
+            "season_done": ep.done,
+            "phase": ep.phase,
+            "t": ep.t if not ep.done else None,
+            "review": ep.review,
+            "profit": ep.profit() if ep.done else None,
+            "messages_used": ep.pool_used,
             "tool_calls": dict(ep.tool_calls),
             "tool_calls_total": len(self.calls),
             "tool_errors": ep.tool_errors,

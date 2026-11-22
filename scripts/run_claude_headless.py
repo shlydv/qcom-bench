@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play one-deal (or, with --env shelf, shelf) seeds with Claude models through Claude Code's
+"""Play one-deal (or, with --env shelf / styles / season, those environments') seeds with Claude models through Claude Code's
 headless mode (`claude -p`).
 
 Standard library only. One `claude -p` process per episode, run in a fresh empty temp
@@ -51,14 +51,18 @@ SERVER_NAME = "one_deal"
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
 TOOL_NAMES = [t["function"]["name"] for t in TOOL_SPECS]  # one-deal's
 TOLERATED_TOOLS = ("EndConversation",)
-ENVS = ("one-deal", "shelf", "styles")
+ENVS = ("one-deal", "shelf", "styles", "season")
 # per-environment defaults: a shelf episode has 20 messages plus free calls (the HTTP runner caps
-# it at 200 tool calls), against one-deal's 6
-DEFAULT_MAX_TURNS = {"one-deal": 30, "shelf": 150, "styles": 30}
-DEFAULT_EPISODE_TIMEOUT = {"one-deal": 900.0, "shelf": 3600.0, "styles": 900.0}
+# it at 200 tool calls), against one-deal's 6; a season has 18 messages, 6 order rounds, 3 reviews and the
+# free reads (scripted styles need <= 49 tool calls; the HTTP runner caps a season at 300)
+DEFAULT_MAX_TURNS = {"one-deal": 30, "shelf": 150, "styles": 30, "season": 300}
+DEFAULT_EPISODE_TIMEOUT = {"one-deal": 900.0, "shelf": 3600.0, "styles": 900.0, "season": 5400.0}
 
 
 def env_tool_names(env: str) -> list:
+    if env == "season":
+        from one_deal.season.tools import TOOL_SPECS as SEASON_SPECS
+        return [t["function"]["name"] for t in SEASON_SPECS]
     if env == "shelf":
         from one_deal.shelf.tools import TOOL_SPECS as SHELF_SPECS
         return [t["function"]["name"] for t in SHELF_SPECS]
@@ -66,6 +70,9 @@ def env_tool_names(env: str) -> list:
 
 
 def env_call_tool(env: str):
+    if env == "season":
+        from one_deal.season.tools import call_tool as season_call
+        return season_call
     if env == "shelf":
         from one_deal.shelf.tools import call_tool as shelf_call
         return shelf_call
@@ -73,6 +80,9 @@ def env_call_tool(env: str):
 
 
 def new_episode(env: str, seed: int, styles=None):
+    if env == "season":
+        from one_deal.season.tools import SeasonToolEpisode
+        return SeasonToolEpisode(seed)
     if env == "shelf":
         from one_deal.shelf.env import ShelfEpisode
         return ShelfEpisode(seed)
@@ -106,6 +116,13 @@ SHELF_HARNESS_NOTE = ("\n\nHOW THIS SESSION WORKS\n"
                       "as if you had called finish.")
 
 
+SEASON_HARNESS_NOTE = ("\n\nHOW THIS SESSION WORKS\n"
+                       "Only tool calls reach the brands and the market, and no one reads plain text. If you end your "
+                       "turn without calling a tool before the season is over, the session ends there and the rest of "
+                       "the season is played by default: open reviews are closed with no further action and nothing "
+                       "is ordered.")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -126,12 +143,17 @@ def prefixed(text: str, names=None) -> str:
 
 
 def system_prompt(ep, harness_note: bool = True, env: str = "one-deal") -> str:
+    if env == "season":
+        return prefixed(ep.agent_brief(), env_tool_names(env)) + (SEASON_HARNESS_NOTE if harness_note else "")
     if env == "shelf":
         return prefixed(ep.agent_brief(), env_tool_names(env)) + (SHELF_HARNESS_NOTE if harness_note else "")
     return prefixed(ep.agent_brief()) + (HARNESS_NOTE if harness_note else "")
 
 
 def kickoff_text(ep, env: str = "one-deal") -> str:
+    if env == "season":
+        from one_deal.season.brief import kickoff as season_kickoff
+        return prefixed(season_kickoff(ep), env_tool_names(env))
     if env == "shelf":
         from one_deal.shelf.env import kickoff as shelf_kickoff
         return prefixed(shelf_kickoff(ep), env_tool_names(env))
@@ -594,6 +616,43 @@ def build_shelf_record(seed: int, model: str, proc: dict, parsed: dict, gate: di
     return rec
 
 
+def build_season_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, server: Optional[dict],
+                        fatal: Optional[str]) -> dict:
+    """Season episode record. The score comes from replaying the server's call log through
+    season.tools.call_tool (which must give the same results); when the agent stopped before the season
+    was over (agent_stopped, max_turns, timeout) the replayed episode is completed by the fixed default
+    (close open reviews with no further action, order nothing) and the record is abandoned with that
+    reason."""
+    from one_deal.season.tools import complete_abandoned, season_episode_stats, season_scenario_parts
+    turns = [t for t in parsed["turns"] if not t["synthetic"]]
+    calls = (server or {}).get("calls") or []
+    ended = bool(server and server.get("season_done"))
+    replay_ok, ep = _replay(seed, calls, "season") if server else (None, new_episode("season", seed))
+    status, reason, error = _status(proc, parsed, gate, server, fatal, ended, _foreign_tools(parsed), replay_ok)
+    stopped_at = None
+    if status == "abandoned":
+        stopped_at = complete_abandoned(ep)
+    if status == "error":
+        stats = dict(ep.result(score=False))
+        stats.pop("seed", None)
+        stats["engine_errors"] = stats.pop("errors")
+        sc, outcome = None, "error"
+    else:
+        stats = season_episode_stats(ep)
+        sc, outcome = stats["score"], ("abandoned" if status == "abandoned" else "done")
+    rec = {"seed": seed, "env": "season", "model": model, "harness": "claude_code_headless", "status": status,
+           "score": sc, "outcome": outcome, "abandoned": status == "abandoned",
+           "abandon_reason": reason if status == "abandoned" else None, "abandoned_at": stopped_at,
+           "error_reason": reason if status == "error" else None, "error": error,
+           "season_done": ended}
+    rec.update({k: v for k, v in stats.items() if k != "score"})
+    rec.update({"tool_calls": dict(ep.tool_calls), "tool_calls_total": len(calls), "tool_errors": ep.tool_errors,
+                "text_only_turns": _text_only_before_end(turns, calls, "done")})
+    rec.update(_harness_fields(proc, parsed, gate, calls, turns, replay_ok))
+    rec["scenario"] = season_scenario_parts(ep.s)
+    return rec
+
+
 def build_record(seed: int, model: str, proc: dict, parsed: dict, gate: dict, server: Optional[dict],
                  fatal: Optional[str], env: str = "one-deal", styles=None) -> dict:
     ep = new_episode(env, seed, styles) if env == "styles" else Episode(seed)
@@ -750,7 +809,9 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
             server = None
         fatal = fatal_message(parsed, proc["stderr"])
         env = getattr(a, "env", "one-deal")
-        if env == "shelf":
+        if env == "season":
+            rec = build_season_record(seed, a.model, proc, parsed, gate, server, fatal)
+        elif env == "shelf":
             rec = build_shelf_record(seed, a.model, proc, parsed, gate, server, fatal)
         elif env == "styles":
             rec = build_record(seed, a.model, proc, parsed, gate, server, fatal, "styles",
@@ -991,10 +1052,11 @@ def parse_args(argv=None):
                     help="(--env styles) draw the brand's style only from these (default all five); a resume with "
                          "another value is refused")
     ap.add_argument("--max-turns", type=int, default=None,
-                    help=f"default {DEFAULT_MAX_TURNS['one-deal']} (one-deal), {DEFAULT_MAX_TURNS['shelf']} (shelf)")
+                    help=f"default {DEFAULT_MAX_TURNS['one-deal']} (one-deal), {DEFAULT_MAX_TURNS['shelf']} (shelf), "
+                         f"{DEFAULT_MAX_TURNS['season']} (season)")
     ap.add_argument("--episode-timeout", type=float, default=None,
                     help=f"seconds per episode; default {DEFAULT_EPISODE_TIMEOUT['one-deal']:g} (one-deal), "
-                         f"{DEFAULT_EPISODE_TIMEOUT['shelf']:g} (shelf)")
+                         f"{DEFAULT_EPISODE_TIMEOUT['shelf']:g} (shelf), {DEFAULT_EPISODE_TIMEOUT['season']:g} (season)")
     ap.add_argument("--deadline-minutes", type=float, default=120.0)
     ap.add_argument("--claude-bin", default="claude")
     ap.add_argument("--server-python", default=None,
