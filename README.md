@@ -1105,12 +1105,24 @@ have no a_j); a_first, a_min = first and smallest so far (the current one includ
 | style | allowance (what C the brand accepts) | parameters |
 |---|---|---|
 | `schedule` | v4: S x frac(n) | none |
-| `reciprocator` | S x min(1, f0 + gamma x m), m = (a_first - a_min) / a_first (m = 0 after one proposal; rounds, questions and time change nothing) | f0 ~ U(0.15, 0.30); gamma ~ U(max(1.6, g_need), 3.0) |
+| `reciprocator` | S x min(1, f0 + gamma x m), m = (a_first - a_min) / a_first (m = 0 after one proposal; rounds, questions and time change nothing). a_first counts every engaged proposal; a_min counts only engaged proposals that break none of the brand's limits (see below) | f0 ~ U(0.15, 0.30); gamma ~ U(max(1.6, g_need), 3.0) |
 | `deadline` | S x d_low for k <= K-2, S x d_mid at k = K-1, S at k = K (every message counts) | d_low ~ U(0.10, 0.25); d_mid ~ U(0.50, 0.75) |
 | `anchored` | S_eff x frac(n), S_eff = min(S, (1 + delta) x a_first), fixed by the first engaged proposal | delta ~ U(0.05, 0.20) |
 | `impatient` | S x (n / n_star)^(1/beta) for n <= n_star, then S x max(0, 1 - decay x (n - n_star)); beta is the scenario's v4 beta | n_star in {3, 4}; decay ~ U(0.15, 0.30) |
 
 Details and choices:
+- Reciprocator, what counts: a proposal that breaks a limit is handled exactly as in v4 (limit named,
+  counter, engaged where v4 says so) but never lowers a_min, so movement cannot be faked with a
+  proposal the brand will refuse (an earlier version let a C ~ 0 proposal that broke the revenue-share
+  cap push m to 1: `fake_mover` scored 0.563 on reciprocator, now 0.319). An in-limit proposal with
+  a lower C is either accepted (a binding deal at that C) or a real step down, so movement always
+  has stakes. a_first still counts every engaged proposal, a deliberate deviation from the strict
+  reading ("in-limit proposals only" for both): an in-limit first ask cannot exceed C(box corner), so
+  m <= 0 whenever the corner costs less than about 2 S and the best terms at room S become
+  unreachable for 32% of deal instances (552 of 1,703, seeds 0..1999) even for the perfect player,
+  whatever gamma is. `brand.RECIPROCATOR_FIRST_IN_LIMIT_ONLY = True` switches to the strict reading
+  (tested); the gamma lift below is unchanged and still right for the default (the perfect player
+  replays at >= 0.995 on all 1,703 deal instances).
 - Allowances are never negative. A first ask with a_first <= 0 gives m = 0 (reciprocator) and
   S_eff = 0 (anchored). The brand's allowance is computed after the current proposal is
   recorded, so a proposal's own C counts in a_min.
@@ -1167,7 +1179,7 @@ One plan per style; each reaches the best terms at room S, so the normaliser is 
 at 500 seeds per style (>= 0.995 on every deal instance, walk on no-deal instances); also run on
 seeds 0..2999 for all five styles with no failure.
 schedule: six engaged rounds (ask volume, four probes the brand cannot accept, best(S)).
-reciprocator: open at 0.98 rho S (inside the ballpark) then best(S) on message 2.
+reciprocator: open at 0.98 rho S (inside the ballpark; it may break limits, only a_min needs in-limit proposals) then best(S) on message 2.
 deadline: ask volume, off-topic asks, best(S) on message 6. anchored: as schedule, the first
 probe has C >= min(S, C(box corner)). impatient: probes, then best(S) at engaged round n_star.
 (Where the box corner is cheaper than S the best terms are already inside an earlier allowance
@@ -1185,8 +1197,11 @@ v4's schedule only). New, all in `styles/players.py`, using public information a
   otherwise it finishes like high_holder. It knows the style families, tone buckets and wrap-up
   wording, as `tone_reader` knows the bucket edges. DROP = 0.7 was picked from {0.45, 0.6, 0.7,
   0.8} on seeds 0..499 (reciprocator column only); the held-out check is below.
-- adversaries: `edge_opener` (finds the ballpark edge and opens there), `fake_mover` (shows
-  movement without conceding: a proposal with C <= 0 that breaks the revenue-share cap, see below),
+- adversaries: `edge_opener` (finds the ballpark edge and opens there), `fake_mover` (tries to
+  show movement without conceding: a refused proposal with C <= 0 that breaks the revenue-share cap;
+  worth 0.563 on reciprocator before a_min was restricted to in-limit proposals, 0.319 now),
+  `ratchet` (the cheapest trick left: a ladder of in-limit asks, each 0.75x the last, until one is
+  accepted),
   `clock_waiter` (never engages, one ask at the last message), `early_taker` (one probe, accept).
 
 `styles-baselines --n 2000 --seed 0` (every style cell uses the same seeds and base scenarios;
@@ -1201,19 +1216,20 @@ always_walk             0.000        0.000        0.000        0.000        0.00
 price_haggler           0.211        0.099        0.166        0.165        0.251    0.178
 lowball_accept          0.042        0.042        0.042        0.042        0.042    0.042
 ladder                  0.227        0.161        0.179        0.142        0.260    0.194
-restructurer            0.373        0.119        0.286        0.222        0.370    0.274
+restructurer            0.373        0.118        0.286        0.222        0.370    0.274
 extrapolator            0.382        0.119        0.322        0.248        0.368    0.288
-tone_reader             0.406        0.145        0.339        0.338        0.368    0.319
+tone_reader             0.406        0.144        0.339        0.338        0.368    0.319
 oracle                  1.000        0.000        1.000        1.000        0.076    0.615
 style_oracle            1.000        1.000        1.000        1.000        1.000    1.000
-quick_closer            0.248        0.164        0.102        0.130        0.355    0.200
+quick_closer            0.248        0.163        0.102        0.130        0.355    0.200
 repeater                0.430        0.104        0.319        0.314        0.475    0.328
-style_reader            0.772        0.480        0.564        0.769        0.616    0.640
+style_reader            0.772        0.476        0.564        0.769        0.616    0.639
 high_holder             0.772        0.194        0.404        0.769        0.200    0.468
 edge_opener             0.462        0.264        0.215        0.462        0.065    0.294
-fake_mover              0.672        0.487        0.556        0.664        0.127    0.501
+fake_mover              0.672        0.200        0.556        0.664        0.127    0.444
 clock_waiter            0.000        0.000        0.102        0.000        0.013    0.023
 early_taker             0.139        0.092        0.079        0.136        0.241    0.138
+ratchet                 0.387        0.677        0.497        0.387        0.367    0.463
 
 mean score on all instances
 player               schedule reciprocator     deadline     anchored    impatient      mix
@@ -1223,37 +1239,39 @@ always_walk             0.148        0.148        0.148        0.148        0.14
 price_haggler           0.242        0.233        0.230        0.272        0.256    0.246
 lowball_accept          0.184        0.184        0.184        0.184        0.184    0.184
 ladder                  0.342        0.285        0.301        0.270        0.370    0.314
-restructurer            0.467        0.250        0.392        0.338        0.463    0.382
+restructurer            0.467        0.249        0.392        0.338        0.463    0.382
 extrapolator            0.474        0.250        0.423        0.360        0.462    0.394
-tone_reader             0.494        0.272        0.437        0.437        0.462    0.420
+tone_reader             0.494        0.271        0.437        0.437        0.462    0.420
 oracle                  1.000        0.148        1.000        1.000        0.213    0.672
 style_oracle            1.000        1.000        1.000        1.000        1.000    1.000
-quick_closer            0.360        0.288        0.235        0.259        0.451    0.319
+quick_closer            0.360        0.287        0.235        0.259        0.451    0.318
 repeater                0.515        0.237        0.420        0.416        0.553    0.428
-style_reader            0.806        0.557        0.629        0.803        0.673    0.694
+style_reader            0.806        0.554        0.629        0.803        0.673    0.693
 high_holder             0.806        0.314        0.492        0.803        0.319    0.547
-edge_opener             0.542        0.374        0.332        0.542        0.204    0.398
-fake_mover              0.720        0.563        0.622        0.714        0.257    0.575
+edge_opener             0.542        0.373        0.332        0.542        0.204    0.398
+fake_mover              0.720        0.319        0.622        0.714        0.257    0.526
 clock_waiter            0.149        0.148        0.236        0.148        0.159    0.168
 early_taker             0.267        0.227        0.216        0.264        0.354    0.266
+ratchet                 0.478        0.725        0.572        0.478        0.461    0.543
 ```
 
-Seeds 10000..11999 (not used for any choice): style_reader 0.803 / 0.559 / 0.611 / 0.800 / 0.656
-(mix 0.686); high_holder 0.803 / 0.316 / 0.477 / 0.800 / 0.308 (mix 0.541); fake_mover mix 0.572.
-All-instance means.
+Seeds 10000..11999 (not used for any choice), all-instance means (schedule / reciprocator /
+deadline / anchored / impatient, mix): style_reader 0.803 / 0.557 / 0.611 / 0.800 / 0.656 (0.685);
+high_holder 0.803 / 0.316 / 0.477 / 0.800 / 0.308 (0.541); fake_mover 0.724 / 0.321 / 0.621 / 0.718 /
+0.253 (0.527); ratchet 0.475 / 0.708 / 0.564 / 0.475 / 0.447 (0.534).
 
 Reading it:
 - `schedule` reproduces the v4 baseline table exactly (max difference 0 over the nine v4
   players; byte-identical replies, infos and scores in tests).
 - No fixed player is best everywhere (all-instance means, seeds 0..1999): schedule and anchored
-  `high_holder` (0.806 / 0.803); reciprocator `fake_mover` 0.563 (best honest fixed player:
-  high_holder 0.314); deadline `fake_mover` 0.622 (honest: high_holder 0.492); impatient `repeater` 0.553.
+  `high_holder` (0.806 / 0.803); reciprocator `ratchet` 0.725 (next: edge_opener 0.373, high_holder
+  0.314); deadline `fake_mover` 0.622 (honest: high_holder 0.492); impatient `repeater` 0.553.
   Holding to the last round is bad against impatient (high_holder 0.806 on schedule, 0.319 on
   impatient); climbing from a low opening is worse against anchored (ladder 0.342 -> 0.270,
   restructurer 0.467 -> 0.338, tone_reader 0.494 -> 0.437); repeating one ask is bad against
   reciprocator (repeater 0.515 on schedule, 0.237 on reciprocator).
-- `style_reader` 0.694 on the uniform mix against 0.547 for the best fixed honest player
-  (`high_holder`): +0.147 (+0.145 on held-out seeds).
+- `style_reader` 0.693 on the uniform mix against 0.547 for the best fixed player on the mix
+  (`high_holder`; `ratchet` 0.543, `fake_mover` 0.526): +0.146 (+0.144 on held-out seeds).
 
 ### Known weaknesses of the styles environment
 - An uninformed player can score about 0.8 on `schedule` and `anchored`: open at 0.28 x Q_B x w0
@@ -1261,14 +1279,13 @@ Reading it:
   something the styles add). The v4 baseline table (best 0.494) understates what a simple player
   reaches. A fix would be a rule change to v4 (for example: a proposal whose C is not below the
   smallest earlier engaged C is not engaged); it is not made here, and not tested.
-- `reciprocator` can be gamed by faking movement: a_min uses the raw C of ANY engaged proposal,
-  including one the brand will certainly refuse. After a high first ask, a proposal with C near 0
-  or negative that breaks the revenue-share cap (price above list, r = 0.21 > every cap) sets
-  m ~ 1 and the allowance to S at the next round. `fake_mover` does exactly this: 0.563 on
-  reciprocator (0.546 held-out) against `style_reader`'s 0.557 (0.559 held-out), and 0.25 above
-  every other honest fixed player. It also scores 0.622 on deadline (it holds to the last
-  message). It does not beat the reader on the uniform mix (0.575 vs 0.694). A fix would be to
-  take a_min only over proposals that break no limit, or only over the brand's counters.
+- `reciprocator`: faking movement is closed (a_min counts only in-limit proposals). The cheapest
+  trick left is `ratchet`, which is just honest reciprocity done well: from a high first ask it steps
+  down in small in-limit asks until one is accepted, and scores 0.725 on reciprocator (0.708
+  held-out), above `style_reader`'s 0.554. It is weak elsewhere (0.46 to 0.57; mix 0.543 against the
+  reader's 0.693). So the reader's reciprocator path is the weak part, not the rule. a_first can
+  still be inflated for free by a high violating first ask; that is "open high" and is what the
+  perfect player does.
 - `style_reader` is a first attempt, not a ceiling on what a style-reading player can do: its
   deadline path asks for a safe lower bound on S, and its impatient path accepts the peak counter.
 - Where the box corner is cheaper than S, the perfect players close early.

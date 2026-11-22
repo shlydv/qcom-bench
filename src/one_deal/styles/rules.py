@@ -2,7 +2,8 @@
 
 s: StyledScenario. k: message number (1..K). n: engaged rounds including this message.
 a_first / a_min: raw perceived concession C of the first / smallest engaged PROPOSAL so far,
-including the current one (None before any engaged proposal). frac(n), S, beta are v4's.
+including the current one (None before any engaged proposal). For the reciprocator the brand passes
+only proposals that break no limit; anchored counts every engaged proposal. frac(n), S, beta are v4's.
 """
 
 from __future__ import annotations

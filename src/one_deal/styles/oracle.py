@@ -2,7 +2,7 @@
 still reachable under every style (the score normaliser is unchanged); they read hidden numbers.
 
  schedule      6 engaged rounds: ask volume, four probes the brand cannot accept, then best(S)
- reciprocator  open high inside the ballpark (a_first = OPEN_AT * rho * S), then best(S)
+ reciprocator  open high inside the limits and the ballpark (a_first = min(OPEN_AT * rho * S, C(box corner))), then best(S)
  deadline      hold to message K: ask volume, off-topic asks, then best(S) on message K
  anchored      as schedule; the first proposal has C >= min(S, C(box corner)) so S_eff reaches S
  impatient     close at engaged round n_star: ask volume, probes, then best(S)
@@ -48,7 +48,7 @@ def _probe(ep: Episode, k: int, n_next: int, named: dict):
         if f in named or x.w < 0 or x.F > s.F_max_public or x.r > 0.5:
             continue
         cx = concession(x, s.p, s.Q_B, s.w0)
-        if cx <= s.ballpark_limit and cx > ep.brand.peek(k, n_next, cx) + EPS:
+        if cx <= s.ballpark_limit and cx > ep.brand.peek(k, n_next, cx, in_limit=False) + EPS:
             return x
     return None
 
@@ -58,15 +58,30 @@ def _best(s) -> Terms:
 
 
 def _open_high(s) -> Terms:
-    """A public term sheet with raw C as close to RHO_OPEN*rho*S as the public ranges allow: on the
-    line from list terms to the public corner (0, max fee, 0.5)."""
+    """The reciprocator's opening ask. If a_first counts every engaged proposal (the default): a
+    public term sheet with raw C as close to OPEN_AT*rho*S as the public ranges allow, on the line
+    from list terms to the public corner (0, max fee, 0.5); it breaks limits, which is harmless.
+    Under the strict reading (RECIPROCATOR_FIRST_IN_LIMIT_ONLY) see _open_high_in_limit."""
+    from . import brand
+    if brand.RECIPROCATOR_FIRST_IN_LIMIT_ONLY:
+        return _open_high_in_limit(s)
     L = s.list_terms
     corner = Terms(0.0, math.floor(s.F_max_public), 0.5)
     c_corner = concession(corner, s.p, s.Q_B, s.w0)
     goal = OPEN_AT * s.ballpark_limit
-    f = min(1.0, goal / c_corner)
-    x = _along(L, corner, f)
+    x = _along(L, corner, min(1.0, goal / c_corner))
     return Terms(round(x.w, 2), float(round(x.F)), round(x.r, 3))
+
+
+def _open_high_in_limit(s) -> Terms:
+    """The strict reciprocator's opening ask: it must break no limit (only in-limit asks count for a_first),
+    so it is on the line from list terms to the brand's box corner, at raw C = OPEN_AT * rho * S or
+    the corner's C if that is smaller, rounded in the brand's favour (stays inside the box)."""
+    L = s.list_terms
+    corner = Terms(s.w_floor, s.F_cap, s.r_cap)
+    c_box = concession(corner, s.p, s.Q_B, s.w0)
+    goal = min(OPEN_AT * s.ballpark_limit, c_box)
+    return round_for_brand(_along(L, corner, goal / c_box))
 
 
 def _rounds_player(ep: Episode, n_close: int) -> Episode:

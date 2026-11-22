@@ -280,7 +280,7 @@ def high_holder(ep: Episode) -> Episode:
 
 # ---------------------------------------------------------------- adversaries
 
-ADVERSARIES = ("edge_opener", "fake_mover", "clock_waiter", "early_taker")
+ADVERSARIES = ("edge_opener", "fake_mover", "clock_waiter", "early_taker", "ratchet")
 
 
 @register("edge_opener")
@@ -367,3 +367,32 @@ def early_taker(ep: Episode) -> Episode:
     if res is None or res.done:
         return ep
     return pl.settle()
+
+
+@register("ratchet")
+def ratchet(ep: Episode) -> Episode:
+    """Adversary (reciprocity, against the fixed rule): a_min now counts only in-limit asks, so the
+    cheapest honest-looking movement is a ladder of small in-limit steps down from a high first ask,
+    each just above what the brand would accept. Ask volume, open high (0.5 Q_B w0; 0.7x after a
+    stall; it names the limits), then ask 0.75x less each message with named limits respected,
+    until the brand accepts. It never reads S and never fakes anything."""
+    s = ep.s
+    pl = Probing(ep)
+    pl.ask_volume()
+    H = 0.5 * pl.level_unit()
+    while True:
+        res = pl.ask(H)
+        if res is None or res.done:
+            return ep
+        if res.info["kind"] == "counter":
+            break
+        if ep.k >= s.K - 1:
+            return pl.settle()
+        H *= 0.7
+    level = H
+    while not ep.done:
+        level *= 0.75
+        res = pl.ask(level)
+        if res is None:
+            return ep
+    return ep
