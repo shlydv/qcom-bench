@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -24,10 +25,10 @@ MUTED = "#8c8c8c"
 GRID = "#ececec"
 AXIS = "#cfcfcf"
 
-X_TICKS = [0.3, 1, 3, 10]
-X_LIM = (0.22, 11)
-Y_TICKS = [0, 0.1, 0.2, 0.3, 0.4]
-Y_LIM = (-0.07, 0.47)
+X_TICKS = [0.3, 1, 3, 10, 30]
+X_LIM = (0.22, 42)
+Y_TICKS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+Y_LIM = (-0.07, 0.64)
 FONT = ["Inter", "Helvetica Neue", "Arial", "DejaVu Sans"]
 
 
@@ -46,7 +47,7 @@ def draw(data: dict, out: Path, size_px: tuple, dpi: int = 200) -> None:
     fig = plt.figure(figsize=(w, h), dpi=dpi, facecolor=BG)
 
     left, right = (0.085, 0.965) if not square else (0.115, 0.955)
-    top, bottom = (0.80, 0.20) if not square else (0.80, 0.15)
+    top, bottom = (0.80, 0.20) if not square else (0.80, 0.18)
     ax = fig.add_axes([left, bottom, right - left, top - bottom], facecolor=BG)
 
     # title, one quiet line under it
@@ -98,8 +99,9 @@ def draw(data: dict, out: Path, size_px: tuple, dpi: int = 200) -> None:
     for t in leg.get_texts():
         t.set_color(INK_2)
 
-    fig.text(left, 0.045 if not square else 0.035, data["footnote"], fontsize=8.2, color=MUTED,
-             ha="left", va="center")
+    note = data["footnote"] if not square else textwrap.fill(data["footnote"], 74)
+    fig.text(left, 0.045 if not square else 0.042, note, fontsize=8.2, color=MUTED,
+             ha="left", va="center", linespacing=1.35)
     fig.savefig(out, dpi=dpi, facecolor=BG)
     plt.close(fig)
 

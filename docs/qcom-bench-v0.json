@@ -3,11 +3,12 @@
   "subtitle": "One-deal negotiation. Higher is better, left is cheaper.",
   "x_label": "Cost per 100 cases (USD, log scale)",
   "y_label": "Score (1.0 = best possible deal)",
-  "footnote": "Cost at list prices; Qwen is a rented-T4 equivalent. Sonnet: 30 cases, Qwen3-4B: 42.",
+  "footnote": "Cost at list prices; Qwen3-1.7B and 4B are a rented-T4 equivalent. Between 18 and 100 cases per model.",
   "families": {
-    "Qwen": "#6250d6",
     "Claude": "#eb6834",
-    "DeepSeek": "#2a78d6"
+    "Thinking Machines": "#1baf7a",
+    "DeepSeek": "#0d8fb8",
+    "Qwen": "#6250d6"
   },
   "points": [
     {
@@ -46,7 +47,7 @@
       "cost_per_100": 6.39,
       "cases": 30,
       "cost_basis": "Claude Code's own list-price estimate at xhigh effort; the run itself was on a subscription",
-      "label_side": "left"
+      "label_side": "right"
     },
     {
       "label": "DeepSeek V4.1 Flash",
@@ -56,6 +57,33 @@
       "cases": 100,
       "cost_basis": "measured API usage at DeepSeek's off-peak list prices",
       "label_side": "right"
+    },
+    {
+      "label": "Inkling 2 Mini",
+      "family": "Thinking Machines",
+      "score": 0.474,
+      "cost_per_100": 0.46,
+      "cases": 30,
+      "cost_basis": "measured OpenRouter usage on the 30 scored cases at $0.075 in / $0.30 out per 1M tokens",
+      "label_side": "right"
+    },
+    {
+      "label": "Qwen3.8-27B",
+      "family": "Qwen",
+      "score": 0.287,
+      "cost_per_100": 3.78,
+      "cases": 18,
+      "cost_basis": "measured OpenRouter usage on the 18 scored cases at $0.035 in / $1.50 out per 1M tokens; run stopped at 18 of 30",
+      "label_side": "left"
+    },
+    {
+      "label": "Claude Opus 5.5",
+      "family": "Claude",
+      "score": 0.539,
+      "cost_per_100": 22.37,
+      "cases": 30,
+      "cost_basis": "Claude Code's own list-price estimate at xhigh effort; the run itself was on a subscription",
+      "label_side": "left"
     }
   ]
 }
