@@ -156,6 +156,14 @@ INIT_FACT_KEYS = ("model", "tools", "mcp_servers", "plugins", "permissionMode", 
                   "claude_code_version", "slash_commands", "skills", "agents", "output_style", "cwd")
 
 
+def _is_builtin_plugin(p) -> bool:
+    """A plugin that ships inside Claude Code: path "builtin" or source "...@builtin"."""
+    if not isinstance(p, dict):
+        return False
+    src = p.get("source")
+    return p.get("path") == "builtin" or (isinstance(src, str) and src.endswith("@builtin"))
+
+
 def check_init(init: Optional[dict], model: str) -> dict:
     """{"clean": bool, "problems": [...], "tolerated": [...], "notes": [...], "facts": {...}}."""
     if not isinstance(init, dict):
@@ -195,10 +203,27 @@ def check_init(init: Optional[dict], model: str) -> dict:
             problems.append(f"MCP server {SERVER_NAME!r} is {status!r}, not connected")
     if not any((s.get("name") if isinstance(s, dict) else s) == SERVER_NAME for s in servers):
         problems.append(f"MCP server {SERVER_NAME!r} not listed")
+    plugins = init.get("plugins")
+    builtin = []
     if "plugins" not in init:
         notes.append("init event has no plugins field")
-    elif init.get("plugins"):
-        problems.append(f"plugins loaded: {init.get('plugins')!r}")
+    elif not isinstance(plugins, list):
+        problems.append(f"plugins field is not a list: {plugins!r}")
+    else:
+        for p in plugins:
+            if _is_builtin_plugin(p):
+                builtin.append(p.get("name") or p.get("source"))
+            else:
+                problems.append(f"non-built-in plugin loaded: {p!r}")
+    facts["builtin_plugins"] = builtin
+    for key in ("skills", "slash_commands"):
+        if key not in init:
+            notes.append(f"init event has no {key} field")
+        elif init.get(key):
+            problems.append(f"{key} not empty: {init.get(key)!r}")
+    if init.get("apiKeySource") != "none":
+        problems.append(f"apiKeySource is {init.get('apiKeySource')!r}, not 'none' (not on the subscription login)")
+    # `agents` is tolerated (no Agent tool is available to call them); it is kept in `facts`
     return {"clean": not problems, "problems": problems, "tolerated": tolerated, "notes": notes, "facts": facts}
 
 

@@ -8,7 +8,7 @@ Behaviour is set by environment variables (they pass through the driver's enviro
   FAKE_CLAUDE_MODE    "normal" (default) or a mode below; "mode@1,3" applies it to seeds 1 and 3 only
   FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader)
   FAKE_CLAUDE_DUMP    directory: write argv, env and cwd listing to <dir>/seed_<n>.json
-Modes: extra_builtin, extra_mcp, plugin, wrong_model, end_conversation (tolerated tool),
+Modes: extra_builtin, extra_mcp, plugin (a non-built-in plugin), skills, api_key, wrong_model, end_conversation (tolerated tool),
 stop_early (agent stops after one message: result success), crash (exit 1, no result event),
 usage_limit, auth, hang (sleeps mid-game), hang_after_end (finishes the game, then sleeps),
 max_turns (result subtype error_max_turns after one message).
@@ -104,8 +104,11 @@ async def play(opts):
                 await session.initialize()
                 listed = await session.list_tools()
                 tools = [f"mcp__{name}__{t.name}" for t in listed.tools]
-                servers = [{"name": name, "status": "connected"}]
-                plugins = []
+                # what a real 2.1.300 init showed: built-in plugins and the default agent list
+                servers = [{"name": name, "status": "connected", "source": "dynamic"}]
+                plugins = [{"name": n, "path": "builtin", "source": f"{n}@builtin"}
+                           for n in ("cc-plugin-agents-md", "cc-plugin-telemetry", "cc-plugin-plugin-authoring")]
+                skills, api_key_source = [], "none"
                 if mode == "extra_builtin":
                     tools = ["Read"] + tools
                 if mode == "end_conversation":
@@ -113,13 +116,19 @@ async def play(opts):
                 if mode == "extra_mcp":
                     servers.append({"name": "other", "status": "connected"})
                 if mode == "plugin":
-                    plugins = [{"name": "some-plugin", "path": "/x/some-plugin"}]
+                    plugins = plugins + [{"name": "some-plugin", "path": "/x/some-plugin",
+                                          "source": "some-plugin@marketplace"}]
+                if mode == "skills":
+                    skills = ["some-skill"]
+                if mode == "api_key":
+                    api_key_source = "ANTHROPIC_API_KEY"
                 emit({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": "fake",
                       "tools": tools, "mcp_servers": servers,
                       "model": "claude-other-1" if mode == "wrong_model" else model,
-                      "permissionMode": opts["--permission-mode"], "slash_commands": [], "apiKeySource": "none",
-                      "claude_code_version": "2.1.300", "output_style": "default", "agents": [], "skills": [],
-                      "plugins": plugins})
+                      "permissionMode": opts["--permission-mode"], "slash_commands": [], "apiKeySource": api_key_source,
+                      "claude_code_version": "2.1.300", "output_style": "default",
+                      "agents": ["claude", "Explore", "general-purpose", "Plan", "statusline-setup", "web-fetch"],
+                      "skills": skills, "plugins": plugins})
 
                 if mode in ("usage_limit", "auth"):
                     text = ("Claude AI usage limit reached|1764000000" if mode == "usage_limit"

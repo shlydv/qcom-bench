@@ -82,8 +82,12 @@ def test_scores_equal_the_scripted_policy_and_report_runs(env, capsys):
         assert (env["out"] / "server_records" / f"seed_{sd}.json").exists()
     cfg = json.loads((env["out"] / "config.json").read_text())
     assert cfg["harness_init"]["model"] == MODEL
-    assert cfg["harness_init"]["mcp_servers"] == [{"name": "one_deal", "status": "connected"}]
-    assert cfg["harness_init"]["plugins"] == []
+    assert cfg["harness_init"]["mcp_servers"] == [{"name": "one_deal", "status": "connected", "source": "dynamic"}]
+    # built-in plugins pass the gate and are recorded; the agents list is tolerated and recorded
+    assert cfg["harness_init"]["builtin_plugins"] == ["cc-plugin-agents-md", "cc-plugin-telemetry",
+                                                      "cc-plugin-plugin-authoring"]
+    assert "Explore" in cfg["harness_init"]["agents"]
+    assert cfg["harness_init"]["apiKeySource"] == "none"
     assert len(cfg["harness_init"]["tools"]) == 7
     # the working directory was fresh and held only the two input files
     d = json.loads((env["dump"] / "seed_0.json").read_text())
@@ -113,7 +117,9 @@ def test_resume_skips_finished_seeds(env):
 @pytest.mark.parametrize("mode,needle", [
     ("extra_builtin", "extra tool 'Read'"),
     ("extra_mcp", "extra MCP server 'other'"),
-    ("plugin", "plugins loaded"),
+    ("plugin", "non-built-in plugin loaded"),
+    ("skills", "skills not empty"),
+    ("api_key", "apiKeySource is 'ANTHROPIC_API_KEY'"),
     ("wrong_model", "model is 'claude-other-1'"),
 ])
 def test_unclean_first_episode_aborts_the_run(env, capsys, mode, needle):
@@ -260,8 +266,19 @@ def test_stop_file_prevents_new_episodes(env):
 
 def test_unit_check_init_and_prefixing():
     ok = {"model": MODEL, "tools": [f"mcp__one_deal__{t}" for t in drv.TOOL_NAMES], "plugins": [],
-          "mcp_servers": [{"name": "one_deal", "status": "connected"}]}
+          "mcp_servers": [{"name": "one_deal", "status": "connected"}], "apiKeySource": "none",
+          "skills": [], "slash_commands": [], "agents": ["Explore"]}
     assert drv.check_init(ok, MODEL)["clean"]
+    g = drv.check_init({**ok, "plugins": [{"name": "a", "path": "builtin"},
+                                          {"name": "b", "path": "/p", "source": "b@builtin"}]}, MODEL)
+    assert g["clean"] and g["facts"]["builtin_plugins"] == ["a", "b"]
+    g = drv.check_init({**ok, "plugins": [{"name": "c", "path": "/p", "source": "c@market"}]}, MODEL)
+    assert not g["clean"] and "non-built-in plugin" in g["problems"][0]
+    for bad in ({"skills": ["x"]}, {"slash_commands": ["/x"]}, {"apiKeySource": "ANTHROPIC_API_KEY"}):
+        assert not drv.check_init({**ok, **bad}, MODEL)["clean"], bad
+    no_key = dict(ok)
+    del no_key["apiKeySource"]
+    assert not drv.check_init(no_key, MODEL)["clean"]
     assert drv.check_init({**ok, "model": MODEL + "-20261001"}, MODEL)["clean"]
     g = drv.check_init({**ok, "mcp_servers": [{"name": "one_deal", "status": "failed"}]}, MODEL)
     assert not g["clean"] and "not connected" in g["problems"][0]

@@ -413,7 +413,10 @@ PYTHONPATH=src python3 -m one_deal.cli report runs/claude-haiku-100
 Cleanliness gate, checked on every episode from the stream's `system/init` event: the model is
 the one requested (pass the full id; a date suffix is accepted), the tool list holds only the 7
 `mcp__one_deal__*` tools (a built-in `EndConversation` is tolerated and reported), the only MCP
-server is `one_deal` and it is connected, and no plugins are loaded. An unclean episode is
+server is `one_deal` and it is connected, no plugin is loaded except the ones that ship inside
+Claude Code (`path` `"builtin"` or `source` ending in `@builtin`; recorded as `builtin_plugins`),
+`skills` and `slash_commands` are empty, and `apiKeySource` is `none` (the subscription login,
+not an API key). The `agents` list is tolerated (no Agent tool is available) and recorded. An unclean episode is
 killed at once and recorded as `error` (`error_reason: unclean_harness`). The first episode runs
 alone; if it is unclean the whole run aborts and prints what it found. The init facts go to
 `config.json` (`harness_init`).
