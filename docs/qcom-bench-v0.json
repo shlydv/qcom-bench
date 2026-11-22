@@ -1,24 +1,62 @@
 {
   "title": "QCom-Bench",
-  "subtitle": "v0 · one-deal negotiation",
-  "x_label": "Cost per 100 cases (USD, log scale)",
+  "subtitle": "One-deal negotiation · score vs cost",
+  "x_label": "Cost per 100 cases, USD (log scale)",
   "y_label": "Score (1.0 = best possible deal)",
   "footnote": "Cost at list prices; Qwen is a rented-T4 equivalent. Sonnet: 30 cases, Qwen3-4B: 42.",
   "families": {
-    "Qwen": "#2a78d6",
-    "Claude": "#eb6834",
-    "DeepSeek": "#1baf7a"
+    "Qwen": "#9085e9",
+    "Claude": "#d95926",
+    "DeepSeek": "#3987e5"
   },
   "points": [
-    {"label": "Qwen3-1.7B", "family": "Qwen", "score": -0.017, "cost_per_100": 0.47, "cases": 99,
-     "cost_basis": "0.80 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs", "label_side": "below"},
-    {"label": "Qwen3-4B", "family": "Qwen", "score": 0.030, "cost_per_100": 1.77, "cases": 42,
-     "cost_basis": "3.00 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs", "label_side": "right"},
-    {"label": "Claude Haiku 5.5", "family": "Claude", "score": 0.221, "cost_per_100": 0.34, "cases": 100,
-     "cost_basis": "Claude Code's own list-price estimate; the run itself was on a subscription", "label_side": "right"},
-    {"label": "Claude Sonnet 5.5", "family": "Claude", "score": 0.307, "cost_per_100": 6.39, "cases": 30,
-     "cost_basis": "Claude Code's own list-price estimate at xhigh effort; the run itself was on a subscription", "label_side": "left"},
-    {"label": "DeepSeek V4.1 Flash", "family": "DeepSeek", "score": 0.405, "cost_per_100": 1.42, "cases": 100,
-     "cost_basis": "measured API usage at DeepSeek's off-peak list prices", "label_side": "right"}
-  ]
+    {
+      "label": "Qwen3-1.7B",
+      "family": "Qwen",
+      "score": -0.017,
+      "cost_per_100": 0.47,
+      "cases": 99,
+      "cost_basis": "0.80 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs",
+      "label_side": "right",
+      "label_dy": -10
+    },
+    {
+      "label": "Qwen3-4B",
+      "family": "Qwen",
+      "score": 0.03,
+      "cost_per_100": 1.77,
+      "cases": 42,
+      "cost_basis": "3.00 T4-hours per 100 cases at an assumed $0.59 per hour; the run itself was on free Kaggle GPUs",
+      "label_side": "right",
+      "label_dy": 9
+    },
+    {
+      "label": "Claude Haiku 5.5",
+      "family": "Claude",
+      "score": 0.221,
+      "cost_per_100": 0.34,
+      "cases": 100,
+      "cost_basis": "Claude Code's own list-price estimate; the run itself was on a subscription",
+      "label_side": "right"
+    },
+    {
+      "label": "Claude Sonnet 5.5",
+      "family": "Claude",
+      "score": 0.307,
+      "cost_per_100": 6.39,
+      "cases": 30,
+      "cost_basis": "Claude Code's own list-price estimate at xhigh effort; the run itself was on a subscription",
+      "label_side": "left"
+    },
+    {
+      "label": "DeepSeek V4.1 Flash",
+      "family": "DeepSeek",
+      "score": 0.405,
+      "cost_per_100": 1.42,
+      "cases": 100,
+      "cost_basis": "measured API usage at DeepSeek's off-peak list prices",
+      "label_side": "right"
+    }
+  ],
+  "tag": "v0"
 }
