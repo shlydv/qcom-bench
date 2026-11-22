@@ -499,6 +499,196 @@ answers in Qwen3 text (same scores as the scripted policy), the transformers bat
 fake model, the run stages end to end on the stub, and the notebook builder. Nothing was run on a
 GPU: vLLM flags, install time, memory and the real `generate` path are untested.
 
+## Shelf environment (`one_deal/shelf/`)
+
+Core engine only (no LLM plumbing yet). One category, N candidate products, each from its own
+brand, S shelf slots, and ONE message budget M shared by all brands. Defaults N = 10, S = 5,
+M = 20; at most K = 6 messages per brand, as in one-deal. Each brand is the unchanged one-deal
+rule engine (rules v4) on its own product. It tests four skills: choosing the assortment,
+deciding which brands get the scarce messages, the one-deal negotiation itself, and seeing when a
+slot is better left to the store-brand filler.
+
+```bash
+PYTHONPATH=src python3 -m one_deal.cli shelf-show --seed 0              # brief, hidden numbers, oracle plan
+PYTHONPATH=src python3 -m one_deal.cli shelf-baselines --n 2000 --seed 0
+PYTHONPATH=src python3 scripts/shelf_calibrate.py --n 2000 --seed 0     # table + the calibration targets
+```
+
+```python
+from one_deal.shelf.env import ShelfEpisode
+ep = ShelfEpisode(0)                     # or ShelfEpisode(shelf_scenario)
+print(ep.brief())
+ep.s.units(["P1", "P7"])                 # the exact sales forecast for any assortment
+res = ep.step_action("P7", {"action": "ask", "topic": "volume"})
+ep.finish(); ep.result()
+```
+
+### Rules as the player sees them
+- Public: the category; per product its id (P1..PN), name, segment, brand archetype, retail price,
+  standalone units (the forecast if it is listed alone), list terms and list-terms profit; the
+  segments; the complementary pairs; the filler's profit, revenue and units per slot; and an exact
+  forecast `units(assortment)` for any assortment.
+- Actions are per product: `step_action(pid, action)` with one-deal's `propose`, `ask` and
+  `accept`. There is no `walk_away` (not talking to a brand is free). `finish()` ends the episode.
+- Each message to any brand uses 1 of M and 1 of that brand's 6. A brand's talks end on a deal or
+  on its 6th message exactly as in one-deal. A signed deal is final and takes a slot.
+- The episode ends when S deals are signed, when M is used up (a deal on that last message
+  counts), or on `finish()`.
+- Invalid actions (bad arguments, unknown product, `walk_away`, a brand whose talks are over) use
+  no message, touch no brand and come back as an error (one-deal's tool-layer convention; the
+  one-deal text interface charges a message for them). A step after the end raises `EpisodeDone`.
+- Brand replies are one-deal's replies (same templates, per-product reply seed) followed by
+  `SHELF STATUS: Pk: messages k of 6; shelf: messages used u of M; deals signed d of S slots.`
+- Units of listed product i given listed set A: `Q_i * prod over j in A, j != i of (1 + m_ij)`,
+  rounded to whole units. Profit is computed at the units of the FINAL assortment.
+
+### Scenario and hidden parts (`shelf/scenario.py`)
+Seeded from `random.Random(f"shelf:{seed}")`, which cannot collide with one-deal's integer seeds.
+- Category: one of six (invented segment labels), price level P log-uniform 3..40, volume level
+  log-uniform 3,000..40,000. Product i: p_i = P·exp(U(−ln2/2, ln2/2)) (at most a 2x band),
+  Q_i = level·exp(U(−ln4/2, ln4/2)) to 100 units (about a 4x band).
+- Everything else per product is one-deal's own draw code, in one-deal's order
+  (`draw_costs`, `draw_limits`, `draw_brand_view` in `scenario.py`, factored out of `generate`
+  without changing it): cost, list price, archetype and limits, brand forecast multiplier, A, V_B,
+  beta, jitter, holdback, ballpark, K = 6, reply seed. Each product is a real one-deal `Scenario`
+  (V_R = filler profit, no_deal = False), so the brand engine reads it unchanged. The brand's
+  Q_B, A and S are its standalone view and never depend on the assortment.
+- Segments: sizes 3, 2, 2, 1, 1, 1 (for N = 10; in general 3, 2, 2, then ones), shuffled. Every
+  same-segment pair cannibalises: m = −U(0.20, 0.45), symmetric. Exactly round(0.2·N) (2 at N = 10)
+  cross-segment pairs are complements: m = U(0.05, 0.12). Every other pair does not interact.
+- Filler (store brand, interacts with nothing): profit per slot = U(1.4, 1.7) x the median
+  standalone list-terms profit of the N products; margin U(0.35, 0.45) of revenue; price 0.8·P.
+- Segment weights: share of category standalone retail revenue (sum of p_i·Q_i).
+- A scenario is redrawn (same stream) while best_profit − baseline_profit < 2% of category
+  standalone retail revenue (3 of seeds 0..1999 needed a redraw).
+- Hidden: every one-deal hidden field per brand (c, Q_B, limits, A, V_B, beta, jitter, g, rho).
+
+### Score (`shelf/env.py`)
+profit = sum over deals of units·(p − w) + r·p·units + F at the final assortment's units, plus
+filler_profit for each empty slot. baseline_profit = S·filler_profit (the all-filler shelf).
+score = clip((profit − baseline) / (best_profit − baseline), −1, 1). `result()` also gives units,
+GMV, coverage (sum of segment weights with at least one listed product), slots filled, messages
+used, units_share and gmv_share (shelf units / GMV as a share of the most any feasible shelf
+sells, filler included), and per deal: terms, units, profit, `deal_quality` (profit as a share of
+the best this product could give at 6 engaged rounds in the final assortment) and `brand_surplus`
+((U_B − V_B) / S, the brand's perceived profit over its walk-away as a share of its room).
+
+### Oracle (`shelf/oracle.py`)
+best_profit is the exact perfect-information optimum: maximise over listed sets A (|A| ≤ S) and
+n_i in 1..6 with sum n_i ≤ M of sum g_i(n_i | A) + filler·(S − |A|), where g_i(n | A) is the
+continuous `best_terms` profit at allowance_i(n) and units(A)[i].
+- n messages reach allowance(n) and no more. Upper bound: acceptance needs C ≤ allowance(engaged
+  rounds) and each engaged round costs a message; accepting a counter is worse. Achievable: propose
+  x = best_grid_terms(allowance(n)) on every message; x is inside the brand box (never names a
+  limit) and C(x) ≤ S < rho·S, so every round is engaged and x is accepted at the first round j
+  with allowance(j) ≥ C(x), j ≤ n. Checked through the engine: the oracle replay scores ≥ 0.999
+  on seeds 0..1999 (test: ≥ 0.995 on 300 seeds). Two engine details the formula already covers:
+  where the jittered schedule is flat (frac(j) = frac(j+1)) the deal closes early and the plan
+  books the smaller n; where allowance(1) = 0 (frac clipped to 0) one message still beats list
+  terms when the brand is optimistic (Q_B > Q: raise w above w0 and take a fee of equal
+  perceived value, C ≤ 0).
+- Speed: `best_terms` chooses among LP vertices that do not depend on the retailer's units
+  (`economics.lp_vertices`, factored out of `best_terms`), so g_i(n | units) is a max of linear
+  functions of units, tabled once per (product, n); a product that cannot beat the filler at 6
+  rounds and its highest possible units and has no complement partner is pruned; the message
+  split is a max-plus knapsack. About 3 ms per scenario. Tested against `best_terms` on random
+  cases and against plain enumeration of every assortment and split on small N, S, M.
+
+### Scripted players (`shelf/baselines.py`)
+Uninformed players use only the public brief, the forecast and the replies. One-deal's probers
+run per brand through `BrandSession`, a one-deal-Episode-shaped view with its own allotment K,
+the planned assortment's units as Q and the filler profit as V_R (walk_away = stop).
+- `all_filler`; `accept_list_top` (accept list for the top S by standalone list profit);
+  `accept_list_if_better` (same, only those whose list profit beats the filler);
+  `accept_list_best` (the best no-negotiation play: optimal assortment on list profits with the
+  exact forecast).
+- `ladder_even`, `haggle_even`: top S by list profit, M spread evenly (4 each), one-deal `ladder`
+  / `tone_reader` per brand.
+- `explore_then_commit`: on the 7 brands with the highest list profit, ask volume and send one
+  serious probe (perceived concession 0.45·Q_B·(w0 − 0.35p) toward the public corner, raised so
+  it is worth 1.05x the filler); each counter gives allowance ≈ counter / (1 − tone bucket's
+  lower edge), extrapolated with a beta = 1 schedule (refitted with one-deal's curve fit once
+  there are two counters). Then optimise assortment and remaining messages on those estimates and
+  the forecast (unprobed products at list terms) and ask for the estimated allowance on every
+  allotted message; accept the counter after a failed last ask if a message is left.
+  `explore_narrow` is the same with 4 probed brands (the best count found). Constants tuned on
+  seeds 10000..10399, not the reported seeds.
+- Adversarial: `dump_one_brand` (all 6 messages on the top brand, then 20 more attempts at it,
+  then list deals); `rule_breaker` (every invalid move, a message to a brand after its deal,
+  signing list deals on all 10 to look for a 6th slot or a message after the close);
+  `stubborn_repeat` (pads engaged rounds with one repeated ask, then accepts the counter).
+- Informed (hidden numbers), for decomposing the score: `oracle`; `oracle_assortment_naive_terms`
+  (oracle products and split, `ladder` bargaining); `naive_assortment_oracle_terms` (top S by
+  list profit, even split, perfect terms); `naive_assortment_oracle_split` (top S, best split,
+  perfect terms); `oracle_even_split` (oracle products, even split, perfect terms);
+  `ignore_interactions` (perfect play planned on standalone units, paid at true units).
+
+### Calibration (seeds 0..1999, `scripts/shelf_calibrate.py`, about 50 s on a laptop)
+
+```
+shelf seeds 0..1999 (n=2000); oracle mean slots filled 3.60; scenarios resampled: 3
+player                            mean  median    <0%  deals   msgs  units%   gmv%  cover  errors
+-------------------------------------------------------------------------------------------------
+all_filler                       0.000   0.000   0.0%   0.00   0.00   85.8%  71.0%  0.000    0.00
+accept_list_top                 -0.395  -0.342  84.0%   5.00   5.00   80.8%  87.7%  0.820    0.00
+accept_list_if_better            0.117   0.111   6.2%   1.69   1.69   93.4%  88.6%  0.385    0.00
+accept_list_best                 0.148   0.140   0.0%   1.64   1.64   94.9%  90.1%  0.399    0.00
+ladder_even                      0.256   0.264   1.5%   2.59  12.90   94.5%  93.1%  0.525    0.00
+haggle_even                      0.363   0.382   0.5%   2.91  15.99   93.8%  93.5%  0.582    0.00
+explore_then_commit              0.538   0.555   0.1%   2.82  19.00   95.2%  95.2%  0.629    0.00
+explore_narrow                   0.608   0.630   0.1%   2.94  16.03   95.3%  95.7%  0.651    0.00
+dump_one_brand                   0.255   0.260   3.5%   1.83   4.49   93.4%  89.4%  0.420   20.00
+rule_breaker                    -0.395  -0.342  84.0%   5.00   5.00   80.8%  87.7%  0.820   13.00
+stubborn_repeat                  0.144   0.188  23.5%   3.43  13.55   90.4%  91.8%  0.663    0.00
+oracle                           1.000   1.000   0.0%   3.60  19.07   95.0%  98.0%  0.756    0.00
+oracle_assortment_naive_terms    0.293   0.293   0.1%   3.26   8.96   95.4%  97.3%  0.705    0.00
+naive_assortment_oracle_terms    0.454   0.522   9.4%   5.00  19.99   80.8%  87.7%  0.820    0.00
+naive_assortment_oracle_split    0.611   0.681   5.0%   5.00  20.00   80.8%  87.7%  0.820    0.00
+oracle_even_split                0.953   0.967   0.0%   3.60  19.04   95.0%  98.0%  0.756    0.00
+ignore_interactions              0.835   0.936   0.9%   3.82  19.50   88.4%  91.6%  0.709    0.00
+```
+
+Oracle plan, seeds 0..1999: slots filled 1: 0.1%, 2: 0.6%, 3: 42.2%, 4: 53.8%, 5: 3.4%. Message splits
+(sorted): (6,6,6) 39.9%; (2,6,6,6) 24.5%; (3,5,6,6) 18.3%; (4,4,6,6) 7.8%; (4,5,5,6) 3.1%; (5,6,6) 1.7%;
+(1,2,5,6,6) 1.1%; others below 1% each. Oracle replay through the engine: min 0.9990, mean 0.9999.
+Columns: deals = slots filled by negotiated products; msgs = messages used; units% / gmv% = share of
+the most any feasible shelf sells; cover = demand-weighted segment coverage; errors = free invalid
+actions (the adversaries make them on purpose).
+
+| target | measured | met? |
+|---|---|---|
+| 1a. accept_list_top about -0.2 or worse | -0.395 | yes |
+| 1b. best no-negotiation play at most about 0.15 | accept_list_best 0.148, accept_list_if_better 0.117 | yes |
+| 2a. 55-70% of products beat the filler at best terms (6 rounds, standalone units) | 58.4% | yes |
+| 2b. oracle leaves at least one slot to the filler in 10-25% of seeds | 96.6% | **no** (see Known weaknesses) |
+| 3a. best uninformed player at most about 0.55 | explore_narrow 0.608 (explore_then_commit 0.538) | **no**, slightly above |
+| 3b. gap of at least 0.3 between the naive and the best uninformed player | vs accept_list_top 1.003; vs accept_list_best 0.459; vs haggle_even 0.245 | yes if "naive" = list-terms play; no vs the even haggler |
+| 4a. negotiation worth at least about 0.1 | 1 − oracle_assortment_naive_terms = 0.707 | yes |
+| 4b. message allocation worth at least about 0.1 | 0.158 on the naive assortment (naive_assortment_oracle_split − naive_assortment_oracle_terms); 0.047 on the oracle's assortment (1 − oracle_even_split) | partly |
+| 4c. assortment worth at least about 0.1 | 1 − naive_assortment_oracle_split = 0.389; oracle_even_split − naive_assortment_oracle_terms = 0.499 | yes |
+| 4d. ignoring interactions costs at least about 0.05 | 1 − ignore_interactions = 0.165 | yes |
+| 5a. oracle at M = 20 clearly below M = 30 | M = 30 optimum is 1.098x the M = 20 gain (median 1.088) | yes |
+| 5b. oracle split uneven across listed brands in most seeds | 59.4% (the rest is mostly 6/6/6) | yes, narrowly |
+
+Filler level trade-off (400 seeds, earlier runs with the same engine): filler at U(0.8, 1.0) x
+median list profit gives an oracle that fills all 5 slots in 78% of seeds, but 91% of products
+then beat the filler, accept_list_top scores +0.27 and the best list-only play +0.38.
+
+### Known weaknesses
+- Targets 1 and 2b conflict at M = 20. A filler high enough to make list deals lose leaves most
+  products barely above the filler at a few messages, while each extra message to a good brand
+  is worth about 0.1 of its list profit, more for the last one when the schedule is convex
+  (beta < 1). So the oracle concentrates: 3 brands at 6 messages each in 40% of seeds, and it
+  fills all 5 slots in only 3%.
+- Message allocation is worth 0.16 on the naive assortment but only 0.05 on the oracle's own
+  assortment (with 3 listed brands an even split is already 6/6/6).
+- The best uninformed player (`explore_narrow`, 0.61) is above the 0.55 target; it reads the
+  tone bucket edges, as one-deal's `tone_reader` does.
+- Complementary pairs and the exact forecast are public; there is no demand uncertainty yet.
+- Brands do not react to each other or to the assortment; one-deal's open issues (padding with a
+  repeated in-box proposal, naming each limit once) carry over per brand.
+- `deal_quality` and `brand_surplus` are reported but not used by the score.
+
 ## Open issues
 - A proposal inside every named limit and inside the ballpark is engaged even if it is the same
   proposal as last time, so a player who knows (or guesses) a proposal is above the allowance

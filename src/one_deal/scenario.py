@@ -161,14 +161,16 @@ def thresholds(A: float, V_B: float, beta: float, jitter, K: int = K):
     return tuple(fracs), tuple(taus)
 
 
-def generate(seed: int) -> Scenario:
-    rng = random.Random(seed)
-    product, category = PRODUCTS[rng.randrange(len(PRODUCTS))]
-    p = round(_loguniform(rng, 3.0, 40.0), 2)
-    Q = int(round(_loguniform(rng, 2000.0, 60000.0) / 100.0)) * 100
+def draw_costs(rng: random.Random, p: float):
+    """Unit cost c and list wholesale price w0 for retail price p (one-deal draws, in order)."""
     c = p * rng.uniform(0.25, 0.45)
     w0 = round(p * rng.uniform(0.68, 0.80), 2)
+    return c, w0
 
+
+def draw_limits(rng: random.Random, p: float, Q: float, c: float, w0: float):
+    """Archetype and the brand's private limits (one-deal draws, in order).
+    Returns (archetype, w_floor, r_cap, F_cap), limits rounded to term-sheet precision."""
     archetype = rng.choice(["national", "regional", "challenger"])
     if archetype == "national":
         w_floor = w0 - p * rng.uniform(0.02, 0.06)
@@ -182,8 +184,12 @@ def generate(seed: int) -> Scenario:
         w_floor = max(1.05 * c, w0 - p * rng.uniform(0.10, 0.20))
         r_cap = rng.uniform(0.08, 0.20)
         F_cap = Q * p * rng.uniform(0.01, 0.06)
-    w_floor, r_cap, F_cap = round_w(w_floor), round_r(r_cap), round_F(F_cap)
+    return archetype, round_w(w_floor), round_r(r_cap), round_F(F_cap)
 
+
+def draw_brand_view(rng: random.Random, archetype: str, Q: float, c: float, w0: float) -> dict:
+    """The brand's own forecast and concession parameters (one-deal draws, in order):
+    forecast, Q_B, A, V_B, beta, jitter, fracs, taus, holdback, ballpark."""
     odds = FORECAST_ODDS[archetype]
     forecast = rng.choices(["optimistic", "pessimistic", "near"], weights=odds)[0]
     if forecast == "optimistic":
@@ -201,6 +207,21 @@ def generate(seed: int) -> Scenario:
     fracs, taus = thresholds(A, V_B, beta, jitter, K)
     holdback = rng.uniform(0.10, 0.45)
     ballpark = rng.uniform(1.5, 2.5)
+    return dict(forecast=forecast, Q_B=Q_B, A=A, V_B=V_B, beta=beta, jitter=jitter,
+                fracs=fracs, taus=taus, holdback=holdback, ballpark=ballpark)
+
+
+def generate(seed: int) -> Scenario:
+    rng = random.Random(seed)
+    product, category = PRODUCTS[rng.randrange(len(PRODUCTS))]
+    p = round(_loguniform(rng, 3.0, 40.0), 2)
+    Q = int(round(_loguniform(rng, 2000.0, 60000.0) / 100.0)) * 100
+    c, w0 = draw_costs(rng, p)
+    archetype, w_floor, r_cap, F_cap = draw_limits(rng, p, Q, c, w0)
+    bv = draw_brand_view(rng, archetype, Q, c, w0)
+    forecast, Q_B, A, V_B = bv["forecast"], bv["Q_B"], bv["A"], bv["V_B"]
+    beta, jitter, fracs, taus = bv["beta"], bv["jitter"], bv["fracs"], bv["taus"]
+    holdback, ballpark = bv["holdback"], bv["ballpark"]
 
     star = best_terms(p, Q, Q_B, w0, w_floor, r_cap, F_cap, A - V_B)
     U_R_star = retailer_profit(star, p, Q)

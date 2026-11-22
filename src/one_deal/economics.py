@@ -83,6 +83,19 @@ def best_terms(p: float, Q: float, Q_B: float, w0: float, w_floor: float,
     C(x) = budget with two variables at bounds and the third solved for. Returns
     None when no point of the box satisfies the budget.
     """
+    best, best_val = None, -math.inf
+    for t in lp_vertices(p, Q_B, w0, w_floor, r_cap, F_cap, budget):
+        val = retailer_profit(t, p, Q)
+        if val > best_val + 1e-9:
+            best, best_val = t, val
+    return best
+
+
+def lp_vertices(p: float, Q_B: float, w0: float, w_floor: float, r_cap: float, F_cap: float,
+                budget: float) -> list:
+    """The feasible candidate vertices `best_terms` chooses from, in its order. They do not
+    depend on the retailer's volume Q, so U_R at the optimum is max over these of a linear
+    function of Q (the shelf oracle relies on this)."""
     bounds = [(w_floor, p), (0.0, F_cap), (0.0, r_cap)]
     # C(x) = C0 + a_w*w + a_F*F + a_r*r
     C0 = Q_B * w0
@@ -105,15 +118,8 @@ def best_terms(p: float, Q: float, Q_B: float, w0: float, w_floor: float,
             x[free] = min(max(v, lo), hi)
             cands.append(x)
 
-    best, best_val = None, -math.inf
-    for x in cands:
-        if C0 + a[0] * x[0] + a[1] * x[1] + a[2] * x[2] > budget + tol:
-            continue
-        t = Terms(*x)
-        val = retailer_profit(t, p, Q)
-        if val > best_val + 1e-9:
-            best, best_val = t, val
-    return best
+    return [Terms(*x) for x in cands
+            if C0 + a[0] * x[0] + a[1] * x[1] + a[2] * x[2] <= budget + tol]
 
 
 def best_grid_terms(p: float, Q: float, Q_B: float, w0: float, w_floor: float,

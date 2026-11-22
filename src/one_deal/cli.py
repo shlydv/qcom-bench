@@ -75,6 +75,70 @@ def format_table(rows, n, seed, n_nodeal, counts) -> str:
     return "\n".join(lines)
 
 
+def run_shelf_baselines(n: int, seed: int, players=None):
+    """Every scripted shelf player on shelf seeds seed..seed+n-1. Returns (rows, extras)."""
+    from .shelf.baselines import SHELF_BASELINES
+    from .shelf.env import ShelfEpisode
+    from .shelf.scenario import generate as shelf_generate
+    players = players or list(SHELF_BASELINES)
+    scenarios = [shelf_generate(seed + i) for i in range(n)]
+    rows = []
+    for name in players:
+        fn = SHELF_BASELINES[name]
+        res = [fn(ShelfEpisode(s)).result() for s in scenarios]
+        mean = lambda key: statistics.fmean(r[key] for r in res)
+        rows.append({
+            "player": name, "mean": mean("score"),
+            "median": statistics.median(r["score"] for r in res),
+            "share_neg": sum(r["score"] < 0 for r in res) / n,
+            "deals": mean("slots_filled"), "messages": mean("messages_used"),
+            "units_share": mean("units_share"), "gmv_share": mean("gmv_share"),
+            "coverage": mean("coverage"), "errors": mean("errors"),
+        })
+    extras = {"slots_filled_by_oracle": statistics.fmean(s.plan.slots_filled for s in scenarios),
+              "resampled": sum(s.draws > 1 for s in scenarios)}
+    return rows, extras
+
+
+def format_shelf_table(rows, n, seed, extras) -> str:
+    head = (f"{'player':<31}{'mean':>7}{'median':>8}{'<0%':>7}{'deals':>7}{'msgs':>7}"
+            f"{'units%':>8}{'gmv%':>7}{'cover':>7}{'errors':>8}")
+    lines = [f"shelf seeds {seed}..{seed + n - 1} (n={n}); oracle mean slots filled "
+             f"{extras['slots_filled_by_oracle']:.2f}; scenarios resampled: {extras['resampled']}",
+             head, "-" * len(head)]
+    for r in rows:
+        lines.append(f"{r['player']:<31}{r['mean']:>7.3f}{r['median']:>8.3f}{100 * r['share_neg']:>6.1f}%"
+                     f"{r['deals']:>7.2f}{r['messages']:>7.2f}{100 * r['units_share']:>7.1f}%"
+                     f"{100 * r['gmv_share']:>6.1f}%{r['coverage']:>7.3f}{r['errors']:>8.2f}")
+    lines.append("columns: mean/median score; <0% = share of seeds scoring below 0; deals = slots "
+                 "filled by negotiated products; msgs = messages used (of M); units% / gmv% = shelf "
+                 "units / GMV as a share of the most any feasible shelf sells; cover = demand-weighted "
+                 "segment coverage; errors = invalid actions (free).")
+    return "\n".join(lines)
+
+
+def show_shelf(seed: int, out=print):
+    from .shelf.env import ShelfEpisode
+    ep = ShelfEpisode(seed)
+    s = ep.s
+    out(ep.brief())
+    out("HIDDEN NUMBERS")
+    for pid in s.product_ids:
+        p = s.product(pid)
+        out(f"  {pid}: c=${p.c:.2f} Q_B={p.Q_B:,} ({p.forecast}) w_floor=${p.w_floor:.2f} "
+            f"F_cap=${p.F_cap:,.0f} r_cap={p.r_cap:.3f} S=${p.S:,.0f} beta={p.beta:.2f} "
+            f"g={p.holdback:.2f} rho={p.ballpark:.2f}")
+        out("      allowance n=1..6: " + ", ".join(f"${p.allowance(n):,.0f}" for n in range(1, p.K + 1)))
+    out("  interactions: " + ", ".join(f"{a}-{b} {m:+.0%}" for a, b, m in s.interactions))
+    out("  segment weights: " + ", ".join(f"{n} {w:.2f}" for n, w in zip(s.segment_names, s.segment_weights)))
+    pl = s.plan
+    out(f"ORACLE PLAN: profit ${pl.profit:,.0f} vs all-filler ${s.baseline_profit:,.0f} "
+        f"(gap ${pl.profit - s.baseline_profit:,.0f}); slots filled {pl.slots_filled} of {s.slots}")
+    for pid in pl.assortment:
+        out(f"  {pid}: {pl.messages[pid]} messages, {pl.units[pid]:,} units, profit ${pl.values[pid]:,.0f}")
+    return ep
+
+
 def play(seed: int, inp=input, out=print):
     ep = Episode(seed)
     out(ep.brief())
@@ -135,6 +199,11 @@ def main(argv=None):
     r.add_argument("--extra-body", default=None, help="JSON object merged into every request body")
     r.add_argument("--max-tool-calls", type=int, default=40)
     r.add_argument("--retry-errors", action="store_true", help="re-run seeds whose last record is an error")
+    sb = sub.add_parser("shelf-baselines", help="scripted players on the shelf environment")
+    sb.add_argument("--n", type=int, default=2000)
+    sb.add_argument("--seed", type=int, default=0)
+    ss = sub.add_parser("shelf-show", help="shelf brief, hidden numbers and oracle plan")
+    ss.add_argument("--seed", type=int, default=0)
     rp = sub.add_parser("report", help="summarise a run folder")
     rp.add_argument("run_dir")
     rp.add_argument("--pass-at", type=float, default=0.8)
@@ -148,6 +217,11 @@ def main(argv=None):
         print(format_table(rows, a.n, a.seed, n_nodeal, counts))
     elif a.cmd == "play":
         play(a.seed)
+    elif a.cmd == "shelf-baselines":
+        rows, extras = run_shelf_baselines(a.n, a.seed)
+        print(format_shelf_table(rows, a.n, a.seed, extras))
+    elif a.cmd == "shelf-show":
+        show_shelf(a.seed)
     elif a.cmd == "run":
         return cmd_run(a)
     elif a.cmd == "report":
