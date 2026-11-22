@@ -107,9 +107,10 @@ def mcp_config(seed: int, record_path: Path, server_python: str) -> dict:
 
 
 def build_command(claude_bin: str, prompt: str, model: str, mcp_config_path: Path, system_prompt_path: Path,
-                  max_turns: int) -> list:
+                  max_turns: int, effort: Optional[str] = None) -> list:
     return [claude_bin, "-p", prompt,
             "--model", model,
+            *(["--effort", effort] if effort else []),
             "--strict-mcp-config",
             "--mcp-config", str(mcp_config_path),
             "--tools", "",
@@ -145,7 +146,7 @@ def prepare_episode(seed: int, a, out: Path) -> dict:
     sp_path.write_text(sp)
     cfg_path.write_text(json.dumps(cfg, indent=2))
     prompt = kickoff_text(ep)
-    cmd = build_command(a.claude_bin, prompt, a.model, cfg_path, sp_path, a.max_turns)
+    cmd = build_command(a.claude_bin, prompt, a.model, cfg_path, sp_path, a.max_turns, a.effort)
     return {"ep": ep, "workdir": workdir, "record_path": record_path, "system_prompt_path": sp_path,
             "mcp_config_path": cfg_path, "system_prompt": sp, "mcp_config": cfg, "prompt": prompt, "cmd": cmd}
 
@@ -567,6 +568,7 @@ def run_one(seed: int, a, out: Path, abort: threading.Event) -> dict:
             server = None
         fatal = fatal_message(parsed, proc["stderr"])
         rec = build_record(seed, a.model, proc, parsed, gate, server, fatal)
+        rec["effort"] = a.effort
         return {"record": rec, "fatal": fatal, "gate": gate}
     finally:
         shutil.rmtree(prep["workdir"], ignore_errors=True)
@@ -607,6 +609,7 @@ def dry_run(a, out: Path, log=print) -> int:
     prep = prepare_episode(a.seed, a, out)
     removed = sorted(k for k in os.environ if k in REMOVED_ENV or k.startswith(REMOVED_PREFIXES))
     log(f"dry run for seed {a.seed}; nothing was run. Files kept in {prep['workdir']}")
+    log(f"model: {a.model}   effort: {a.effort or 'not given (no --effort flag passed)'}")
     log("")
     log("command (working directory: that temp directory):")
     log(shlex.join(prep["cmd"]))
@@ -626,6 +629,26 @@ def dry_run(a, out: Path, log=print) -> int:
     return 0
 
 
+def settings_clash(out: Path, model: str, effort: Optional[str]) -> Optional[str]:
+    """Why resuming into `out` with this model and effort would mix settings, or None.
+    A config written before --effort existed has no `effort` key: that run passed no flag (null)."""
+    path = out / CONFIG
+    if path.exists():
+        try:
+            old = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            return f"{path} is not valid JSON, so the recorded model and effort cannot be checked"
+        if old.get("model") != model:
+            return f"{out} was run with --model {old.get('model')!r}, this run asks for {model!r}"
+        if old.get("effort") != effort:
+            return (f"{out} was run with --effort {old.get('effort')!r} (null = flag not passed), "
+                    f"this run asks for {effort!r}")
+    models = {r.get("model") for r in load_records(out)}
+    if models - {model}:
+        return f"{out / EPISODES} holds episodes of model(s) {sorted(map(str, models - {model}))}, not {model!r}"
+    return None
+
+
 def run(a, log=print) -> int:
     out = Path(a.out).absolute()
     seeds = list(range(a.seed, a.seed + a.n))
@@ -638,15 +661,19 @@ def run(a, log=print) -> int:
     if shutil.which(a.claude_bin) is None:
         log(f"claude executable not found: {a.claude_bin}")
         return 2
+    clash = settings_clash(out, a.model, a.effort)
+    if clash:
+        log(f"refusing to run: {clash}. Use a new --out folder so two settings never mix in one results file.")
+        return 2
     out.mkdir(parents=True, exist_ok=True)
     _write_config(out, {
-        "model": a.model, "harness": "claude_code_headless", "claude_bin": a.claude_bin,
+        "model": a.model, "effort": a.effort, "harness": "claude_code_headless", "claude_bin": a.claude_bin,
         "config_dir": str(a.config_dir), "server_python": a.server_python, "server_script": str(SERVER_SCRIPT),
         "seeds": [seeds[0], seeds[-1]] if seeds else [], "n": len(seeds), "workers": a.workers,
         "max_turns": a.max_turns, "episode_timeout": a.episode_timeout, "deadline_minutes": a.deadline_minutes,
         "harness_note": not a.no_harness_note,
         "command_template": build_command(a.claude_bin, "<kickoff>", a.model, Path("<workdir>/mcp_config.json"),
-                                          Path("<workdir>/system_prompt.txt"), a.max_turns),
+                                          Path("<workdir>/system_prompt.txt"), a.max_turns, a.effort),
         "env_removed": list(REMOVED_ENV[:-1]) + [p + "*" for p in REMOVED_PREFIXES],
     })
     have = latest_by_seed(load_records(out))
@@ -752,6 +779,8 @@ def parse_args(argv=None):
     ap.add_argument("--config-dir", required=True,
                     help="CLAUDE_CONFIG_DIR for every claude process (log in there once, separately)")
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"), default=None,
+                    help="passed to claude as --effort <level>; when absent no flag is passed (Claude Code's default)")
     ap.add_argument("--max-turns", type=int, default=30)
     ap.add_argument("--episode-timeout", type=float, default=900.0, help="seconds per episode")
     ap.add_argument("--deadline-minutes", type=float, default=120.0)

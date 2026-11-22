@@ -286,3 +286,95 @@ def test_unit_check_init_and_prefixing():
     assert not g["clean"] and "walk_away" in g["problems"][0]
     assert drv.prefixed("call get_status, then propose_terms; my_get_status stays") == \
         "call mcp__one_deal__get_status, then mcp__one_deal__propose_terms; my_get_status stays"
+
+
+# ---------------------------------------------------------------- --effort and settings mixing
+
+def _argv(env, seed=0):
+    return json.loads((env["dump"] / f"seed_{seed}.json").read_text())["argv"]
+
+
+def test_effort_reaches_the_command_line_and_config(env):
+    assert run(env, "--effort", "high", n=2) == 0
+    argv = _argv(env)
+    assert argv[argv.index("--effort") + 1] == "high"
+    assert argv.index("--effort") == argv.index("--model") + 2
+    cfg = json.loads((env["out"] / "config.json").read_text())
+    assert cfg["effort"] == "high"
+    assert "--effort" in cfg["command_template"]
+    r = recs(env)
+    assert all(x["effort"] == "high" and x["status"] == "done" for x in r.values())
+    stream = (env["out"] / "streams" / "seed_0.jsonl").read_text().splitlines()
+    assert json.loads(stream[0])["effort"] == "high"  # the fake echoes it
+
+
+def test_no_effort_means_no_flag_and_null_in_config(env):
+    assert run(env, n=1) == 0
+    assert "--effort" not in _argv(env)
+    cfg = json.loads((env["out"] / "config.json").read_text())
+    assert "effort" in cfg and cfg["effort"] is None
+    assert "--effort" not in cfg["command_template"]
+    assert recs(env)[0]["effort"] is None
+
+
+def test_invalid_effort_is_rejected_by_argparse(env):
+    with pytest.raises(SystemExit):
+        run(env, "--effort", "huge", n=1)
+
+
+def test_dry_run_shows_effort(env, capsys):
+    assert run(env, "--dry-run", "--effort", "xhigh", n=1) == 0
+    out = capsys.readouterr().out
+    assert "--effort xhigh" in out and "effort: xhigh" in out
+    assert run(env, "--dry-run", n=1) == 0
+    out = capsys.readouterr().out
+    assert "--effort" not in out.split("command (")[1].split("\n")[1]
+    assert "effort: not given" in out
+
+
+@pytest.mark.parametrize("first,second", [
+    ((), ("--effort", "high")),
+    (("--effort", "high"), ()),
+    (("--effort", "high"), ("--effort", "max")),
+])
+def test_resume_with_a_different_effort_refuses(env, capsys, first, second):
+    assert run(env, *first, n=1) == 0
+    before = (env["out"] / "config.json").read_text()
+    capsys.readouterr()
+    for p in env["dump"].glob("*.json"):
+        p.unlink()
+    rc = run(env, *second, n=3)
+    out = capsys.readouterr().out
+    assert rc == 2
+    assert "refusing to run" in out and "--effort" in out
+    assert invoked(env) == []
+    assert len(load_records(env["out"])) == 1
+    assert (env["out"] / "config.json").read_text() == before  # config untouched
+
+
+def test_resume_with_the_same_effort_runs(env):
+    assert run(env, "--effort", "low", n=1) == 0
+    assert run(env, "--effort", "low", n=2) == 0
+    assert sorted(recs(env)) == [0, 1]
+
+
+def test_resume_with_a_different_model_refuses(env, capsys):
+    assert run(env, n=1) == 0
+    capsys.readouterr()
+    argv = ["--model", "claude-sonnet-5-5", "--n", "2", "--seed", "0", "--out", str(env["out"]),
+            "--config-dir", str(env["cfg"]), "--claude-bin", env["claude"], "--server-python", sys.executable]
+    assert drv.main(argv) == 2
+    out = capsys.readouterr().out
+    assert "refusing to run" in out and "claude-sonnet-5-5" in out and MODEL in out
+    assert len(load_records(env["out"])) == 1
+
+
+def test_old_config_without_effort_counts_as_no_effort(env, capsys):
+    assert run(env, n=1) == 0
+    cfg_path = env["out"] / "config.json"
+    cfg = json.loads(cfg_path.read_text())
+    del cfg["effort"]  # a folder written before --effort existed
+    cfg_path.write_text(json.dumps(cfg))
+    assert run(env, n=2) == 0
+    assert run(env, "--effort", "high", n=3) == 2
+    assert "refusing to run" in capsys.readouterr().out

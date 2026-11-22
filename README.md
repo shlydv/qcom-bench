@@ -410,6 +410,11 @@ python3 scripts/run_claude_headless.py --model claude-haiku-5-5 --n 100 --seed 0
 PYTHONPATH=src python3 -m one_deal.cli report runs/claude-haiku-100
 ```
 
+`--effort {low,medium,high,xhigh,max}` passes `--effort <level>` to `claude` (absent: no flag,
+Claude Code's default). Model and effort are recorded in `config.json` (`effort: null` when not
+given) and in every episode line; resuming into a folder recorded with a different `--model` or
+`--effort` refuses to run, so one results file never mixes settings.
+
 Cleanliness gate, checked on every episode from the stream's `system/init` event: the model is
 the one requested (pass the full id; a date suffix is accepted), the tool list holds only the 7
 `mcp__one_deal__*` tools (a built-in `EndConversation` is tolerated and reported), the only MCP

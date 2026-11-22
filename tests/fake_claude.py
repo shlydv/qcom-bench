@@ -8,6 +8,7 @@ Behaviour is set by environment variables (they pass through the driver's enviro
   FAKE_CLAUDE_MODE    "normal" (default) or a mode below; "mode@1,3" applies it to seeds 1 and 3 only
   FAKE_CLAUDE_POLICY  scripted baseline name (default tone_reader)
   FAKE_CLAUDE_DUMP    directory: write argv, env and cwd listing to <dir>/seed_<n>.json
+--effort <level> is accepted (low/medium/high/xhigh/max) and echoed in the init event.
 Modes: extra_builtin, extra_mcp, plugin (a non-built-in plugin), skills, api_key, wrong_model, end_conversation (tolerated tool),
 stop_early (agent stops after one message: result success), crash (exit 1, no result event),
 usage_limit, auth, hang (sleeps mid-game), hang_after_end (finishes the game, then sleeps),
@@ -123,6 +124,7 @@ async def play(opts):
                 if mode == "api_key":
                     api_key_source = "ANTHROPIC_API_KEY"
                 emit({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": "fake",
+                      **({"effort": opts["--effort"]} if "--effort" in opts else {}),
                       "tools": tools, "mcp_servers": servers,
                       "model": "claude-other-1" if mode == "wrong_model" else model,
                       "permissionMode": opts["--permission-mode"], "slash_commands": [], "apiKeySource": api_key_source,
@@ -189,6 +191,9 @@ def main():
         sys.stderr.write(f"fake claude: missing flags {missing}\n")
         sys.exit(2)
     opts = parse_argv(argv)
+    if "--effort" in opts and opts["--effort"] not in ("low", "medium", "high", "xhigh", "max"):
+        sys.stderr.write(f"error: option '--effort <level>' argument '{opts['--effort']}' is invalid\n")
+        sys.exit(2)
     if opts.get("--tools") != "" or opts.get("--output-format") != "stream-json":
         sys.stderr.write("fake claude: expected --tools '' and --output-format stream-json\n")
         sys.exit(2)
