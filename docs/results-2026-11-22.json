@@ -1,0 +1,15 @@
+{
+  "title": "No model captured even half of the best possible deal",
+  "subtitle": "One-deal negotiation environment · average share of the best achievable deal, on cases where a deal exists",
+  "footer": "Sonnet: 30 cases, Qwen3-4B: 42. Claude models ran in a different harness from the others. 1.0 = the best deal the brand would accept.",
+  "metric": "(gain over walking away) / (best gain the brand would accept), mean over cases where a deal exists",
+  "rows": [
+    {"label": "Qwen3-1.7B", "score": -0.017, "cases": 99, "kind": "model"},
+    {"label": "Qwen3-4B", "score": 0.030, "cases": 42, "kind": "model"},
+    {"label": "Claude Haiku 5.5", "score": 0.221, "cases": 100, "kind": "model"},
+    {"label": "Claude Sonnet 5.5 (high effort)", "score": 0.307, "cases": 30, "kind": "model"},
+    {"label": "DeepSeek V4.1 Flash", "score": 0.405, "cases": 100, "kind": "model"},
+    {"label": "Best hand-written script", "score": 0.406, "cases": 2000, "kind": "reference"},
+    {"label": "Perfect information", "score": 1.000, "cases": 2000, "kind": "reference"}
+  ]
+}
