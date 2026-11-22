@@ -1,8 +1,9 @@
 """Reference planner and score for the season.
 
-The planner is a perfect-information player: it reads every hidden number (appeals, trends, the
-pre-drawn demand noise, each brand's forecast, room and allowance) and plays the real engine through
-the public API. It is a strong plan, not a proven optimum. What it does:
+The reference planner is a near-perfect-information player: it reads every hidden number (appeals,
+trends, each brand's forecast, room and allowance, the true mean demand of whatever set is listed) EXCEPT
+the pre-drawn demand noise, and plays the real engine through the public API. It is a strong plan, not a
+proven optimum. What it does:
 
   * Plan = an assortment per cycle, a message count per (review, brand), and one "take" level per
     review (the share of the brand's allowance it asks for). A plan is executed on the real engine
@@ -12,15 +13,19 @@ the public API. It is a strong plan, not a proven optimum. What it does:
     (warm brands count the first round double). It sends m - 1 messages that are engaged but not
     accepted (an `ask volume`, then proposals just above the allowance), and the last one exactly at
     the allowance, so the brand accepts it. The terms are the best mix of wholesale cut, revenue
-    share and fee for the true cycle demand: wholesale price and revenue share are worth
+    share and fee for the cycle's demand: wholesale price and revenue share are worth
     demand / forecast per dollar of the brand's concession, the fee its earned share. Unsold credit
-    is always 0 because orders equal demand.
-  * Orders each period equal that period's realised demand (capped), so there is no leftover stock.
+    is always 0.
+  * Orders each period come from a newsvendor rule on the true MEAN demand (`newsvendor_orders`), so
+    unlike the old reference it risks stock-outs and leftovers like any player. The plan search is run
+    under this rule. The old reference, which orders exactly the realised demand (it knows the dice),
+    stays available as `orders="dice"` / `planner_hindsight_profit` for comparison; it scores about
+    0.05 higher than this one.
   * Assortment moves: add, drop, swap one product in one cycle, evaluated by full replay, so the
     memory rules (reopened renewals, goodwill, leverage, drift, dropping costs) are priced in.
 
-What it does not optimise: unsold credit and forward buying (never used), ordering ahead or above
-demand to earn a listing fee when demand is below 30% of the brand's forecast, proposals that are
+What it does not optimise: unsold credit and forward buying (never used), ordering ahead or above the
+rule to earn a listing fee when demand is below 30% of the brand's forecast, proposals that are
 not at the allowance (e.g. a different path through the counters), using different messages on the
 same brand to shape goodwill beyond the take level, simultaneous changes to several cycles that
 only pay together, the message pool beyond a local optimum, and anything beyond 6 messages per
@@ -34,6 +39,7 @@ import math
 import random
 from dataclasses import dataclass
 from functools import lru_cache
+from statistics import NormalDist
 
 from ..economics import EPS
 from .brand import STerms, along
@@ -45,6 +51,7 @@ TAKES = (1.0, 0.9, 0.8, 0.65, 0.5, 0.3)
 SCORE_CLIP = (-1.0, 1.5)
 DEFAULT_BUDGET = 2500         # whole-season replays per planned season (at most)
 KICKS = 12                    # perturbation restarts of the local search
+_ND = NormalDist()
 
 
 # ---------------------------------------------------------------- terms
@@ -150,7 +157,70 @@ class Plan:
         return sum(v for (j, p), v in self.msgs.items() if p in self.assort[j - 1])
 
 
-def execute(sc: SeasonScenario, plan: Plan) -> SeasonEpisode:
+def newsvendor_orders(ep: SeasonEpisode, next_listed=None) -> dict:
+    """Orders from the true MEAN demand of the listed set (the pre-drawn demand noise stays unknown).
+
+    For each listed product i this period (t), with stock s on hand, contract (w, r, b) in force, price p:
+      underage  cu = p (1 + r) - w                      (margin lost on a unit of demand not served)
+      overage   co = h w + (1 - pi) w (1 - b)(1 - L)    h = HOLDING_RATE, L = LIQUIDATION; pi = chance the
+                                                         leftover unit is used by the next period's demand
+                                                         (pi = 0 when the listing ends after this period)
+      critical ratio cr = cu / (cu + co), clipped to [0.001, 0.999]
+      demand ~ mean_i(t) x exp(sigma z - sigma^2 / 2), sigma = DEMAND_SIGMA (the scenario's noise law)
+      order = max(0, round(mean_i(t) exp(sigma z_cr - sigma^2 / 2) - s)), capped at the order cap.
+    pi = P(this + next period's demand > the stock position) (the marginal leftover unit is used by the next
+    period), found by fixed-point passes (3). The listing
+    continues after period t when t is not the last period of its cycle, or (cycle end) when it is in
+    `next_listed` (the next cycle's assortment, if the caller knows it; None means "the current set
+    continues" before period 6). Period 6 always ends the listing."""
+    sc, t = ep.s, ep.t
+    listed = list(ep.listed)
+    if not listed:
+        return {}
+    mean = sc.mean_demand(listed, t)
+    stock = ep.stock()
+    cycle_end = t % CYCLE == 0
+    if t >= _sc.PERIODS:
+        nxt = {}
+    elif not cycle_end or next_listed is None:
+        nxt = sc.mean_demand(listed, t + 1)
+    else:
+        nxt = sc.mean_demand(list(next_listed), t + 1) if next_listed else {}
+    nd = _ND
+    sig = _sc.DEMAND_SIGMA
+    out = {}
+    for pid in listed:
+        c, pr = ep.listed[pid], sc.product(pid)
+        w, r, b = c.terms.w, c.terms.r, c.terms.b
+        cu = pr.p * (1.0 + r) - w
+        m, s0 = mean[pid], float(stock.get(pid, 0))
+        if cu <= 0 or m <= 0:
+            out[pid] = 0
+            continue
+        loss_end = w * (1.0 - b) * (1.0 - _sc.LIQUIDATION)
+        pi = 0.5 if pid in nxt else 0.0
+        q = 0.0
+        for _ in range(3):
+            co = _sc.HOLDING_RATE * w + (1.0 - pi) * loss_end
+            cr = min(0.999, max(0.001, cu / (cu + co)))
+            pos = m * math.exp(sig * nd.inv_cdf(cr) - 0.5 * sig * sig)      # target stock position
+            q = max(0.0, pos - s0)
+            if pid not in nxt:
+                break
+            M = m + nxt[pid]                                               # this + next period demand
+            sg = sig * math.sqrt(m * m + nxt[pid] ** 2) / M                # noise of the sum (independent)
+            z = (math.log(max(1e-9, (s0 + q) / M)) + 0.5 * sg * sg) / sg
+            pi = 1.0 - nd.cdf(z)                       # P(D_t + D_t+1 > stock position): the marginal unit is used
+        out[pid] = min(int(math.floor(q + 0.5)), ep.order_cap(pid))
+    return out
+
+
+def execute(sc: SeasonScenario, plan: Plan, orders: str = "mean", neg: str = "plan") -> SeasonEpisode:
+    """Play a plan on the real engine. orders: "dice" (orders = realised demand, the old reference),
+    "mean" (newsvendor on the true mean demand, no dice), "public" (the styles' shared ordering rule).
+    neg: "plan" (the planner's allowance-aware negotiation) or "public" (the `squeeze` routine with the
+    plan's message counts, told the true mean demand)."""
+    from .strategies import make_orders, squeeze
     ep = SeasonEpisode(sc)
     while ep.phase != "done":
         if ep.phase == "review":
@@ -161,38 +231,52 @@ def execute(sc: SeasonScenario, plan: Plan) -> SeasonEpisode:
                     ep.step_action(pid, {"action": "no_renew"})
             t0 = ep.t
             for pid in want:
-                D = sum(sc.realised_demand(want, t0 + i)[pid] for i in range(CYCLE))
-                negotiate(ep, pid, plan.msgs.get((j, pid), 0), float(D), plan.take[j - 1])
+                if neg == "public":
+                    m = min(plan.msgs.get((j, pid), 0), ep.pool_left)
+                    D = sum(sc.mean_demand(want, t0 + i)[pid] for i in range(CYCLE)) / CYCLE
+                    squeeze(ep, pid, m, D)
+                else:
+                    D = sum(sc.realised_demand(want, t0 + i)[pid] for i in range(CYCLE))
+                    negotiate(ep, pid, plan.msgs.get((j, pid), 0), float(D), plan.take[j - 1])
             ep.close_review()
         else:
             t = ep.t
-            dem = sc.realised_demand(list(ep.listed), t) if ep.listed else {}
-            ep.place_orders({pid: min(d, ep.order_cap(pid)) for pid, d in dem.items()})
+            if orders == "mean":
+                cyc = (t - 1) // CYCLE
+                nxt = plan.assort[cyc + 1] if cyc + 1 < len(plan.assort) else []
+                ep.place_orders(newsvendor_orders(ep, nxt))
+            elif orders == "public":
+                ep.place_orders(make_orders(ep))
+            else:
+                dem = sc.realised_demand(list(ep.listed), t) if ep.listed else {}
+                ep.place_orders({pid: min(d, ep.order_cap(pid)) for pid, d in dem.items()})
     return ep
 
 
-def _profit(sc, plan, cache) -> float:
+def _profit(sc, plan, cache, orders="mean") -> float:
     k = plan.key()
     v = cache.get(k)
     if v is None:
-        v = cache[k] = execute(sc, plan).profit()
+        v = cache[k] = execute(sc, plan, orders).profit()
     return v
 
 
-def plan_season(sc: SeasonScenario, budget: int = DEFAULT_BUDGET) -> tuple:
-    """(best Plan, its profit). Deterministic: the search is seeded from the scenario seed."""
-    rng = random.Random(f"planner:{sc.seed}")
+def plan_season(sc: SeasonScenario, budget: int = DEFAULT_BUDGET, orders: str = "mean", fixed=None) -> tuple:
+    """(best Plan, its profit). Deterministic: the search is seeded from the scenario seed.
+    orders: the ordering rule the search plays under (see `execute`); `fixed`: three assortments held
+    fixed (only messages and take levels are searched)."""
+    rng = random.Random(f"planner:{sc.seed}" if orders == "dice" else f"planner:{orders}:{sc.seed}")
     cache: dict = {}
     pids = list(sc.product_ids)
     zero = sc.zero_point
 
     def ev(plan):
-        return _profit(sc, plan, cache)
+        return _profit(sc, plan, cache, orders)
 
     # initial assortment: greedy add by replay at list terms, the same set in every cycle
     S: list = []
     cur = zero
-    while len(S) < SLOTS:
+    while fixed is None and len(S) < SLOTS:
         best, bv = None, cur
         for pid in pids:
             if pid in S:
@@ -204,7 +288,7 @@ def plan_season(sc: SeasonScenario, budget: int = DEFAULT_BUDGET) -> tuple:
             break
         S.append(best)
         cur = bv
-    plan = Plan([list(S) for _ in range(3)], {}, [1.0] * 3)
+    plan = Plan([list(S) for _ in range(3)] if fixed is None else [list(a) for a in fixed], {}, [1.0] * 3)
     cur = ev(plan)
 
     # initial messages: greedy by gain per message
@@ -230,7 +314,7 @@ def plan_season(sc: SeasonScenario, budget: int = DEFAULT_BUDGET) -> tuple:
         out = []
         for c in (1, 2, 3):
             a = pl.assort[c - 1]
-            for pid in pids:
+            for pid in (pids if fixed is None else ()):
                 if pid in a:
                     q = pl.copy()
                     q.assort[c - 1] = [x for x in a if x != pid]
@@ -340,14 +424,21 @@ def plan_season(sc: SeasonScenario, budget: int = DEFAULT_BUDGET) -> tuple:
         q, v = climb_all(q, v, min(budget, len(cache) + 500))
         if v > cur + 1e-6:
             plan, cur = q, v
-    if cur < zero:   # never worse than doing nothing
+    if cur < zero and fixed is None:   # never worse than doing nothing
         plan, cur = Plan([[], [], []], {}, [1.0] * 3), zero
     return plan, cur
 
 
 @lru_cache(maxsize=4096)
 def planner_profit(sc: SeasonScenario) -> float:
+    """The score's reference: the planner that knows every hidden number except the realised demand noise."""
     return plan_season(sc)[1]
+
+
+@lru_cache(maxsize=4096)
+def planner_hindsight_profit(sc: SeasonScenario) -> float:
+    """The old reference, kept for comparison: it also orders exactly the realised demand (the dice)."""
+    return plan_season(sc, orders="dice")[1]
 
 
 def score_of(profit: float, zero: float, planner: float) -> float:

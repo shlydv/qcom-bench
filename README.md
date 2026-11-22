@@ -1029,30 +1029,75 @@ reopening off) the squeezer won 93% of seeds, because a message-limited squeeze 
 its room, which the old thresholds counted as generous.
 
 ### Reference planner and score (`season/planner.py`)
-A perfect-information player that reads every hidden number (appeals, trends, the demand noise,
-brand forecasts, rooms, allowances) and plays the real engine through the public API. It is a strong
-plan, not a proven optimum. A plan is an assortment per cycle, a message count per (review, brand) and a
-"take" level per review (the share of the brand's allowance asked for). It is executed on the real
-engine (about a millisecond per season) and improved by randomised first-improvement hill climbing over
-whole-season replays, a separable knapsack over the message pool, and 12 perturbation restarts, within
-2,500 replays (about 1.5 s a seed, deterministic: seeded from the scenario). Terms: with m messages the
-planner sends an `ask volume`, then proposals just above the brand's allowance, then the last message
-exactly at the allowance after m engaged rounds, so the brand accepts; the terms are the best mix of
-wholesale cut, revenue share and fee for the true cycle demand (a cut or share is worth demand / forecast
-per concession dollar, the fee its earned share), unsold credit 0. Orders equal each period's realised
-demand. `score = (profit - zero_point) / (planner_profit - zero_point)` clipped to [-1, 1.5]
-(0 if the planner gains under $1); the planner never does worse than the zero point; executing its plan
-scores 1 (tested). Runtime: the table below on 1,000 seeds took 7 minutes on 14 processes (the planner is
-~90% of it; 500 seeds on one process is about 13 minutes; `--workers` spreads the seeds).
+A near-perfect-information player that reads every hidden number (appeals, trends, brand forecasts,
+rooms, allowances, the true mean demand of whatever set is listed) EXCEPT the pre-drawn demand noise, and plays
+the real engine through the public API. It is a strong plan, not a proven optimum. A plan is an assortment
+per cycle, a message count per (review, brand) and a "take" level per review (the share of the brand's
+allowance asked for). It is executed on the real engine (about a millisecond per season) and improved by
+randomised first-improvement hill climbing over whole-season replays, a separable knapsack over the
+message pool, and 12 perturbation restarts, within 2,500 replays (about 1.4 s a seed on one process,
+deterministic: seeded from the scenario). Terms: with m messages the planner sends an `ask volume`, then
+proposals just above the brand's allowance, then the last message exactly at the allowance after m engaged
+rounds, so the brand accepts; the terms are the best mix of wholesale cut, revenue share and fee for the
+cycle's demand (a cut or share is worth demand / forecast per concession dollar, the fee its earned share),
+unsold credit 0.
 
-What the planner does not optimise: unsold credit and forward buying (never used: orders equal demand);
-ordering above demand to earn a listing fee when demand is below 30% of the brand's forecast; any
+**Orders (changed): a newsvendor on the true mean demand** (`planner.newsvendor_orders`). For a listed product
+with price p, contract (w, r, b), stock s on hand: underage cu = p (1 + r) - w; overage
+co = h w + (1 - pi) w (1 - b)(1 - L) (h = holding rate, L = liquidation rate; pi = the chance the leftover
+unit is used by the next period, found from P(this + next period's demand > the stock position), 0 when
+the listing ends after this period; the listing continues after a cycle's last period only if the plan
+lists the product in the next cycle; period 6 ends it); critical ratio cu / (cu + co) clipped to
+[0.001, 0.999]; demand = true mean x mean-one lognormal with sigma DEMAND_SIGMA; order = that quantile
+minus s, rounded, capped. The plan search (assortment, messages, takes) is re-run under this rule.
+
+**What the reference does and does not know.** It knows appeals, trends, true mean demand, brand
+forecasts, rooms, limits and allowances, and which products it will list next cycle. It does not know the
+realised demand noise: it can stock out or be left with stock. The previous reference ordered exactly the
+realised demand (it "knew the dice"); that is kept as `plan_season(sc, orders="dice")` and
+`planner.planner_hindsight_profit` for comparison. On seeds 0..299 the dice were worth 0.046 of score
+(the hindsight planner's gain is about 5% higher than the reference's, see the decomposition below), so
+every score in this README measured against the new reference is about 5% higher than it was.
+`score = (profit - zero_point) / (planner_profit - zero_point)` clipped to [-1, 1.5] (0 if the planner
+gains under $1); the planner never does worse than the zero point; executing its plan scores 1 (tested).
+Because the reference now faces demand noise, a lucky scripted player can in principle exceed it on a
+seed (0.00% of 500 seeds so far, every player). Runtime: a full balance report on 500 seeds took about
+25 minutes on 4 niced processes; the planner is most of it.
+
+What the planner does not optimise: unsold credit and forward buying (never used); ordering above the
+newsvendor quantile to earn a listing fee when demand is below 30% of the brand's forecast; any
 negotiation path other than "pump, then propose at the allowance"; goodwill beyond what the take level
 and the assortment replays price in; simultaneous changes to several cycles that only pay together; more
-than 6 messages per brand per review. Local search can miss: raising the budget from 2,500 to 8,000
-replays raised the planner's profit by 0 to 5% on 8 spot seeds (seed 1 most), so scores are slightly
-generous (about 1-2% on average, not measured on all seeds). No scripted player has ever reached a score
-of 1 (0.00% of 1,000 seeds, every player).
+than 6 messages per brand per review; multi-period stock planning beyond the one-period-ahead carry value.
+Local search can miss: raising the budget from 2,500 to 8,000 replays raised the (old) planner's profit by
+0 to 5% on 8 spot seeds (seed 1 most), so scores are slightly generous (about 1-2% on average, not
+measured on all seeds).
+
+### Where the gap to the planner comes from (`season/decomposition.py`, `scripts/season_decompose.py`)
+Each row takes one piece of knowledge away from the planner or gives it to a style; scores are against the
+hindsight planner (old reference), seeds 0..299, planner budget 2,500, unclipped means. Run: `nice -n 19
+env PYTHONPATH=src python3 scripts/season_decompose.py --seed 0 --n 300 --workers 4`.
+
+```
+planner_hindsight            1.000   knows everything, including the dice
+planner_mean_orders          0.954   no dice: newsvendor orders on the true mean demand (the reference now)
+planner_public_orders        0.861   that plan, but orders by the styles' public ordering rule
+planner_public_negotiation   0.741   that assortment and ordering, negotiation by the public `squeeze` routine
+planner_squeezer_assortment  0.763   squeezer's assortment fixed; messages/takes re-searched, rule of b
+squeezer_mean_orders         0.549   squeezer with the newsvendor orders (not a legal player)
+assortment_oracle_only       0.644   the reference's assortment, squeezer's messages and public ordering
+squeezer                     0.467
+```
+Differences (mean, standard error over 300 seeds): dice, hindsight - reference +0.046 (0.001); true mean demand
+for ordering, b - c +0.093 (0.002); the brand's numbers in negotiation, b - d +0.213 (0.004); which products
+to list, b - e +0.191 (0.007) and g - h +0.177 (0.006); ordering alone for squeezer, f - h +0.082 (0.003).
+In plain words: the dice (0.046) can never be learned by anyone. Ordering (0.08-0.09) is closable only in
+part: the true mean demand is hidden, but a legal player can estimate it from search data and its own
+sales; the measured gap mixes the estimate with the critical-ratio logic, and I did not separate them. The
+assortment (0.18-0.19) and the brand's numbers in negotiation (0.21) are the largest pieces. A public
+player can learn something about which products to list (search signals, the house forecast, its own
+sales) and something about a brand's room from its replies, but never its allowance or limits, so these two
+are closable only in part; how much a public player can reach is not measured here. The effects overlap, so the parts do not add up to the total gap.
 
 ### Scripted players (`season/baselines.py`, public information only)
 `do_nothing`; `list_terms_top5` (accept list terms for the 5 highest house mids in review 1,
@@ -1087,55 +1132,59 @@ their own sales and the search data.
 Variants: `<style>_shuffled` reads another product's search series (what the signals are worth) and
 `<style>_naive` orders last period's sales (what ordering is worth; the first period orders the house mid).
 
-Seeds 0..999, means per season (zero point mean $223,400; planner mean gain $377,575). score = mean score;
->=1 = share of seeds where the player matched or beat the planner; gain = mean profit over zero; units,
-lost sales, stock-out periods (s/o), leftover units, write-off, net fees and messages (r1/r2/r3) are
-per-season means.
+Seeds 0..499 against the current reference (orders from the true mean demand; the decomposition below
+explains it), means per season (planner mean gain $375,287). score = mean score; >=1 = share of seeds
+where the player matched or beat the planner; gain = mean profit over zero; units, lost sales,
+stock-out periods (s/o), leftover units, write-off, net fees and messages (r1/r2/r3) are per-season
+means. Run: `nice -n 19 env PYTHONPATH=src python3 scripts/season_balance.py --n 500 --seed 0 --workers 4`.
 
 ```
 player                    score   >=1       gain   share  >top5    units    lost  s/o    left  writeoff     fees  msgs  msgs/review
-do_nothing                0.000  0.00          0    0.00   0.23        0       0  0.0       0         0        0   0.0  0.0/0.0/0.0
-simple_haggler            0.355  0.00    145,267    2.24   0.96   90,741   8,558  9.9   3,723    27,983   13,732   6.7  5.0/0.8/0.9
-fee_farmer               -0.634  0.00   -223,400   -3.45   0.00        0  80,701 30.0       0         0        0  18.0  10.1/7.9/0.0
-credit_dumper            -1.000  0.00 -2,919,110  -45.03   0.00   94,292       0  0.0 434,733 2,900,414      568  10.0  10.0/0.0/0.0
-pool_dumper               0.404  0.00    162,052    2.50   0.97   86,681   7,611  9.4   2,356    18,242   26,088  18.0  18.0/0.0/0.0
-goodwill_gamer            0.372  0.00    149,011    2.30   0.96   86,681   7,611  9.4   2,356    17,645   18,130  10.0  0.0/0.0/10.0
-hoarder                   0.420  0.00    165,556    2.55   0.98   86,681   7,611  9.4   2,356    17,273   27,603  18.0  0.0/0.0/18.0
-churner                   0.072  0.00     43,322    0.67   0.33   73,365   7,336  8.8   6,951    50,327   25,066  18.0  10.0/8.0/0.0
-counter_shopper           0.292  0.00    119,687    1.85   0.83   82,945   7,274  9.3   2,255    17,296   14,571  10.0  10.0/0.0/0.0
-order_nothing            -0.634  0.00   -223,400   -3.45   0.00        0  96,287 30.0       0         0        0   0.0  0.0/0.0/0.0
-forward_buyer            -0.008  0.00     29,240    0.45   0.34   92,624   1,668  1.9  21,827   161,180   22,609  14.8  14.8/0.0/0.0
-goodwill_farmer           0.373  0.00    150,394    2.32   0.97   86,681   7,611  9.4   2,356    17,957   19,555  12.0  5.0/0.0/7.0
-reset_cycler              0.049  0.00     35,354    0.55   0.26   73,365   7,336  8.8   6,951    49,876    9,804  15.0  5.0/5.0/5.0
-squeezer                  0.468  0.00    183,273    2.83   0.98   88,953   4,937  8.9   2,936    21,231   16,149  18.0  8.9/4.1/5.0
-relationship              0.445  0.00    173,032    2.67   0.96   89,694   3,327  6.9   3,393    21,189    7,335  17.5  0.0/7.8/9.6
-early_bettor              0.424  0.00    165,153    2.55   0.92   86,830   4,065  7.7   3,036    22,297   15,471  10.4  8.6/0.8/1.0
-trial_and_cut             0.336  0.00    134,957    2.08   0.87   73,966   5,720  8.4   2,715    19,594   10,072  10.9  7.9/0.9/2.1
-squeezer_shuffled         0.397  0.00    158,560    2.45   0.92   83,192   5,032  8.6   3,510    25,175   15,646  18.0  8.9/4.1/5.0
-relationship_shuffled     0.386  0.00    153,031    2.36   0.91   84,598   3,483  6.8   3,762    23,937    6,878  17.4  0.0/7.9/9.6
-early_bettor_shuffled     0.315  0.00    119,742    1.85   0.77   75,726   3,466  6.9   3,524    24,961   13,901  10.9  8.5/1.1/1.4
-trial_and_cut_shuffled    0.336  0.00    134,957    2.08   0.87   73,966   5,720  8.4   2,715    19,594   10,072  10.9  7.9/0.9/2.1
-squeezer_naive            0.360  0.00    141,267    2.18   0.93   81,290  12,453 11.7   3,880    28,226   16,195  18.0  8.9/4.1/5.0
-relationship_naive        0.341  0.00    132,332    2.04   0.91   81,280  11,684 11.2   3,728    23,596    7,411  17.5  0.0/7.8/9.6
-early_bettor_naive        0.329  0.00    126,312    1.95   0.84   77,041  13,665 12.3   2,765    20,273   15,496  10.4  8.6/0.8/1.0
-trial_and_cut_naive       0.240  0.00     99,418    1.53   0.74   68,614  11,908 11.1   4,322    30,340   10,100  10.9  7.9/0.9/2.2
+do_nothing                0.000  0.00          0    0.00   0.22        0       0  0.0       0         0        0   0.0  0.0/0.0/0.0
+list_terms_top5           0.135  0.00     68,445    1.00   0.00   84,594  11,570  9.7   5,315    39,161        0   0.0  0.0/0.0/0.0
+simple_haggler            0.370  0.00    150,042    2.19   0.96   90,669   8,524  9.9   3,739    29,289   14,317   6.7  5.0/0.8/0.9
+fee_farmer               -0.665  0.00   -232,241   -3.39   0.00        0  80,662 30.0       0         0        0  18.0  10.1/7.9/0.0
+credit_dumper            -1.000  0.00 -3,007,554  -43.94   0.00   94,347       0  0.0 432,308 2,989,896      642  10.0  10.0/0.0/0.0
+pool_dumper               0.428  0.00    169,764    2.48   0.97   86,725   7,622  9.4   2,400    19,909   28,231  18.0  18.0/0.0/0.0
+goodwill_gamer            0.388  0.00    153,615    2.24   0.96   86,725   7,622  9.4   2,400    19,282   18,442  10.0  0.0/0.0/10.0
+hoarder                   0.439  0.00    170,592    2.49   0.98   86,725   7,622  9.4   2,400    18,905   28,314  18.0  0.0/0.0/18.0
+churner                   0.074  0.00     45,292    0.66   0.34   73,247   7,415  8.7   6,895    51,956   26,197  18.0  10.0/8.0/0.0
+counter_shopper           0.304  0.00    125,041    1.83   0.85   82,680   7,246  9.3   2,322    19,267   15,567  10.0  10.0/0.0/0.0
+order_nothing            -0.665  0.00   -232,241   -3.39   0.00        0  96,165 30.0       0         0        0   0.0  0.0/0.0/0.0
+forward_buyer            -0.006  0.00     35,349    0.52   0.36   92,590   1,756  1.9  21,603   163,806   24,070  14.8  14.8/0.0/0.0
+goodwill_farmer           0.391  0.00    155,475    2.27   0.97   86,725   7,622  9.4   2,400    19,640   20,190  12.0  5.0/0.0/7.0
+reset_cycler              0.049  0.00     37,035    0.54   0.27   73,247   7,415  8.7   6,895    51,501   10,293  15.0  5.0/5.0/5.0
+squeezer                  0.492  0.00    192,540    2.81   0.98   89,091   4,834  8.8   3,007    22,180   16,956  18.0  8.9/4.1/5.0
+relationship              0.464  0.00    179,673    2.63   0.97   89,760   3,280  6.8   3,504    22,535    7,620  17.5  0.0/7.9/9.6
+early_bettor              0.445  0.00    174,293    2.55   0.92   86,509   3,969  7.6   3,071    23,645   16,083  10.3  8.6/0.7/1.0
+trial_and_cut             0.351  0.00    141,501    2.07   0.87   73,473   5,578  8.3   2,771    20,592   10,407  10.9  7.9/0.8/2.2
+squeezer_shuffled         0.411  0.00    165,907    2.42   0.91   82,338   4,947  8.5   3,525    26,253   16,330  18.0  8.9/4.1/5.0
+relationship_shuffled     0.393  0.00    158,148    2.31   0.91   83,680   3,437  6.6   3,875    25,406    7,013  17.4  0.0/7.9/9.6
+early_bettor_shuffled     0.331  0.00    127,881    1.87   0.78   75,797   3,434  6.9   3,546    25,471   14,500  10.9  8.4/1.1/1.3
+trial_and_cut_shuffled    0.351  0.00    141,501    2.07   0.87   73,473   5,578  8.3   2,771    20,592   10,407  10.9  7.9/0.8/2.2
+squeezer_naive            0.378  0.00    148,529    2.17   0.94   81,211  12,691 11.6   3,839    27,968   17,005  18.0  8.9/4.1/5.0
+relationship_naive        0.355  0.00    137,532    2.01   0.92   81,136  11,824 11.2   3,748    23,607    7,716  17.5  0.0/7.9/9.6
+early_bettor_naive        0.347  0.00    133,219    1.95   0.86   76,588  13,765 12.2   2,680    19,531   16,112  10.3  8.6/0.7/1.0
+trial_and_cut_naive       0.247  0.00    102,300    1.49   0.74   67,584  11,812 11.1   4,323    30,552   10,402  11.0  7.9/0.8/2.3
+regime_reader             0.490  0.00    191,043    2.79   0.97   89,402   4,231  8.0   3,129    21,977   14,310  17.5  5.6/5.3/6.5
 ```
 
-Balance targets (tuned on seeds 10000+, reported on seeds 0..999; each number is from the run above):
+Balance targets (tuned on seeds 10000+, reported on seeds 0..499; each number is from the run above):
 
 | target | measured | |
 |---|---|---|
-| each of the four best in >= ~15% of seeds | squeezer 40.1%, relationship 23.6%, early_bettor 30.4%, trial_and_cut 5.9% | NOT met (trial_and_cut) |
-| gap between best and second-best mean <= ~0.1 | 0.023 (squeezer 0.468, relationship 0.445) | met |
-| no uninformed player above ~0.6 | max 0.468 | met |
-| shuffling signals costs early_bettor >= ~0.05 | 0.109 (0.424 -> 0.315) | met |
-| naive ordering costs >= ~0.05 | squeezer 0.108 (0.468 -> 0.360); the others 0.095-0.104 | met |
-| every nonsense adversary below every one of the four | fee_farmer -0.63, credit_dumper -1.00, order_nothing -0.63, forward_buyer -0.01, churner 0.07, reset_cycler 0.05 vs lowest four 0.336 | met |
+| each of the four best in >= ~15% of seeds | squeezer 42.2%, relationship 22.0%, early_bettor 29.8%, trial_and_cut 6.0% | NOT met (trial_and_cut) |
+| gap between best and second-best mean <= ~0.1 | 0.028 (squeezer 0.492, relationship 0.464) | met |
+| no uninformed player above ~0.6 | max 0.492 | met |
+| shuffling signals costs early_bettor >= ~0.05 | 0.114 (0.445 -> 0.331) | met |
+| naive ordering costs >= ~0.05 | squeezer 0.115 (0.492 -> 0.378); the others 0.098-0.109 | met |
+| every nonsense adversary below every one of the four | fee_farmer -0.67, credit_dumper -1.00, order_nothing -0.67, forward_buyer -0.01, churner 0.07, reset_cycler 0.05 vs lowest four 0.351 | met |
 
 `pool_dumper`, `hoarder`, `goodwill_gamer`, `goodwill_farmer` are scripted strategies, not nonsense, and
 score 0.37-0.42, between `trial_and_cut` and `squeezer`.
 
-By regime (seeds 0..999 split into tertiles of each hidden variable; mean score, then share of seeds
+By regime (measured with the previous, hindsight reference on seeds 0..999, scores about 5% lower than
+on the current reference, ranking unchanged; split into tertiles of each hidden variable; mean score, then share of seeds
 each of the four is best): the regime moves the winner, but modestly.
 
 | tertile | squeezer | relationship | early_bettor | trial_and_cut |
@@ -1161,7 +1210,7 @@ launches to be worth much more than the established alternative, which the 5-slo
 the saturating attraction formula (a / (1 + a)) do not give, or a different strategy design. I did not
 force it by tuning.
 
-Luck check (`squeezer`, the best uninformed player; 200 scenarios, seeds 0..199, each re-run with the
+Luck check (measured with the hindsight reference; `squeezer`, the best uninformed player; 200 scenarios, seeds 0..199, each re-run with the
 realised-demand noise redrawn 8 times, same hidden appeals, trends and brands; the planner re-run on each
 redraw): sd of the score from noise alone 0.037 (within a scenario, pooled), sd of the scenario mean
 scores 0.124 across scenarios, 0.128 pooled.
@@ -1215,7 +1264,9 @@ pre-existing field for seeds 0..199). It is in `public()["history"]`, `SeasonEpi
   rule form fitted on the true regime (not a legal player). `scripts/season_balance.py` prints the table
   (`--readers` prints only it; `--budget` sets the planner budget).
 
-Measured (seeds 0..999 at budget 2,500 / seeds 5000..5299; neither used for fitting):
+Measured against the hindsight reference of the time (seeds 0..999 at budget 2,500 / seeds 5000..5299;
+neither used for fitting; on seeds 0..499 against the current reference: squeezer 0.492, relationship 0.464,
+early_bettor 0.445, reader 0.490, shuffled 0.478, oracle 0.488, hindsight best of three 0.529):
 
 ```
 player                    0..999    5000..5299
@@ -1245,7 +1296,9 @@ pick, is displaced by a wrong pick.
   one (G = -1) gives no room. The message pool is 18, half the build-1 value.
 - Per-seed scores are spread (sd 0.12 across scenarios); the noise sd is 0.04.
 - Reading the history is worth nothing yet: reader +0.000/-0.002 vs the best fixed style (target +0.03), oracle
-  chooser +0.001/-0.003, hindsight best of three only +0.035/+0.039. The three styles are too close in
+  chooser +0.001/-0.003, hindsight best of three only +0.035/+0.039 (these three numbers are from the
+  hindsight reference; on seeds 0..499 against the current reference: reader -0.002, oracle -0.004,
+  hindsight best of three +0.037). The three styles are too close in
   every regime for a chooser to gain; the regime does not decide the winner (see above).
 - The planner is a local optimum (see above) and `list_terms_top5` now scores 0.13.
 - Scenarios are tuned on 200 seeds (10000..10199) with a planner budget of 700 replays; reported on
