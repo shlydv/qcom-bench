@@ -70,7 +70,7 @@ function units(pieces,m){
   const k=m+"|"+pieces.join("\u0001");if(ukey[k])return ukey[k];
   const tint=MD[m].tint,u=[];
   pieces.forEach((p,i)=>{
-    if(i)u.push({w:3,h:`<span style="color:#7C8592"> … </span>`});
+    if(i)u.push({w:3,h:`<span style="color:#8A93A0"> … </span>`});
     p.split(/\b(P(?:10|[1-9]))\b/).forEach(s=>{
       if(/^P(10|[1-9])$/.test(s))u.push({w:2,pid:s});
       else for(const ch of s)u.push({w:1,h:esc(ch)});
@@ -80,7 +80,7 @@ function units(pieces,m){
 }
 const nchars=(pieces)=>pieces.join(" … ").length;
 function typedHtml(pieces,m,n,fs,caret,t,noHid){
-  const tint=MD[m].tint,u=units(pieces,m);let a="",b="",acc=0;
+  const tint="#FFFFFF",u=units(pieces,m);let a="",b="",acc=0;
   for(const x of u){const hh=x.pid?pill(x.pid,tint,fs):x.h;if(acc+x.w<=n+1e-9)a+=hh;else b+=hh;acc+=x.w;}
   const on=Math.floor(t*2)%2===0;
   const cr=caret?`<span style="display:inline-block;width:3px;margin-right:-3px;height:1.05em;vertical-align:-.15em;background:${MD[m].accent};opacity:${on?1:.25}"></span>`:"";
@@ -99,10 +99,10 @@ function think(m,pieces,rel,o={}){
   if(o.grow&&fin){const nn=wordEnd(pieces,m,n)+1,key="g|"+m+"|"+fs+"|"+W+"|"+pieces.join("\u0001")+"|"+nn;
     const hh=measure(key,`<div style="width:${W-66}px;font:500 ${fs}px/1.38 ${MONO};overflow-wrap:anywhere">${typedHtml(pieces,m,nn,fs,false,0,true)}​</div>`);
     bh=`height:${hh}px;overflow:hidden;`;}
-  return `<div style="position:relative;width:${W}px;background:#15171C;border-radius:24px;padding:${compact?"10px 26px 10px 34px":"22px 30px 26px 36px"};overflow:hidden;box-shadow:0 12px 32px rgba(20,22,26,.16)">
-  <div style="position:absolute;left:0;top:0;bottom:0;width:6px;background:${d.accent};box-shadow:0 0 26px 5px ${d.accent}88"></div>
-  <div style="display:flex;align-items:center;gap:14px;height:${hs+2}px;margin-bottom:${compact?2:10}px">${tileLogo(m,hs)}<span style="font:700 26px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9AA3AF;white-space:nowrap">${d.name} · THINKING</span><span style="display:inline-flex;align-items:center;margin-left:6px;width:50px">${dots}</span></div>
-  <div style="${bh}font:500 ${fs}px/${compact?1.3:1.38} ${MONO};color:#EDEFF3;overflow-wrap:anywhere">${body}</div></div>`;
+  return `<div style="position:relative;width:${W}px;background:${d.tint};border-radius:24px;padding:${compact?"10px 26px 10px 34px":"22px 30px 26px 36px"};overflow:hidden;box-shadow:inset 0 0 0 2px ${d.accent}3D,0 10px 28px rgba(20,22,26,.07)">
+  <div style="position:absolute;left:0;top:0;bottom:0;width:8px;background:${d.accent}"></div>
+  <div style="display:flex;align-items:center;gap:14px;height:${hs+2}px;margin-bottom:${compact?2:10}px">${tileLogo(m,hs)}<span style="font:700 26px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:${d.ink};white-space:nowrap">${d.name} · THINKING</span><span style="display:inline-flex;align-items:center;margin-left:6px;width:50px">${dots}</span></div>
+  <div style="${bh}font:500 ${fs}px/${compact?1.3:1.38} ${MONO};color:#14161A;overflow-wrap:anywhere">${body}</div></div>`;
 }
 
 /* ---------------------------------------------------------------- message pips */
@@ -331,7 +331,7 @@ function sceneSeason(lt){
       st+=`<div style="position:absolute;left:${cx-70}px;width:140px;top:${y}px;height:62px;display:flex;align-items:center;justify-content:center">${r.soldOut?stamp("Sold<br>out",RED,26,t0,lt,{pad:"0 8px",lh:.92}):`<div style="${fadeIn(lt,t0,.35,8)};background:${PASTEL};color:#3F58E0;border-radius:999px;font:700 28px/1 ${SANS};padding:11px 18px 12px;white-space:nowrap">${fmt(r.left)} left</div>`}</div>`;});});
   h+=st+`</div>`;
   // Inkling's slim card (from November)
-  if(lt>=T.noR)h+=`<div style="position:absolute;left:64px;top:748px;width:952px;height:84px;background:#15171C;border-radius:20px;overflow:hidden;opacity:${eo(pr(lt,T.noR,.4))}"><div style="position:absolute;left:0;top:0;bottom:0;width:6px;background:${MD.ink.accent};box-shadow:0 0 22px 4px ${MD.ink.accent}88"></div><div style="padding:8px 26px 0 32px"><div style="display:flex;align-items:center;gap:12px;height:36px">${tileLogo("ink",30)}<span style="font:700 26px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:#9AA3AF;white-space:nowrap">${MD.ink.name} · THINKING</span></div><div style="font:italic 500 28px/1.2 ${SANS};color:#9AA3AF;margin-top:2px;white-space:nowrap">${S.noReasonCaption}</div></div></div>`;
+  if(lt>=T.noR)h+=`<div style="position:absolute;left:64px;top:748px;width:952px;height:84px;background:${MD.ink.tint};box-shadow:inset 0 0 0 2px ${MD.ink.accent}3D,0 10px 28px rgba(20,22,26,.07);border-radius:20px;overflow:hidden;opacity:${eo(pr(lt,T.noR,.4))}"><div style="position:absolute;left:0;top:0;bottom:0;width:8px;background:${MD.ink.accent}"></div><div style="padding:8px 26px 0 32px"><div style="display:flex;align-items:center;gap:12px;height:36px">${tileLogo("ink",30)}<span style="font:700 26px/1 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:${MD.ink.ink};white-space:nowrap">${MD.ink.name} · THINKING</span></div><div style="font:italic 500 28px/1.2 ${SANS};color:#5B6470;margin-top:2px;white-space:nowrap">${S.noReasonCaption}</div></div></div>`;
   // Flash's thinking card: one quote at a time, empty state at 40%
   const C=S.cards,cards=[[T.A,C.after2],[T.B,C.before3],[T.C,C.after3],[T.D,C.after4]];
   let bi=-1;cards.forEach((q,i)=>{if(lt>=q[0])bi=i;});
