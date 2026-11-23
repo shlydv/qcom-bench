@@ -290,7 +290,7 @@ def test_notebook_and_payload(built, tmp_path):
     unpack = next(s for s in src if s.startswith("# CELL 3"))
     payload = re.search(r'PAYLOAD = "([^"]+)"', unpack).group(1)
     assert "BUDGET_MIN = 510" in src[1]
-    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(payload)), mode="r:gz") as tf:
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(payload)), mode="r:xz") as tf:
         names = tf.getnames()
         tf.extractall(tmp_path / "repo", filter="data")
     for need in ("kaggle/qwen_client.py", "kaggle/train_eval.py", "training/data/v1/filtered.jsonl",

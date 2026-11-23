@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import gzip
+import lzma
 import io
 import json
 import subprocess
@@ -57,7 +58,9 @@ def make_payload(root: Path = ROOT, data_dir: str = "training/data/v1") -> str:
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             tf.addfile(info, io.BytesIO(data))
-    return base64.b64encode(gzip.compress(buf.getvalue(), compresslevel=9, mtime=0)).decode("ascii")
+    # xz, not gzip: the training data is ~15 MB of repetitive JSON; xz halves the notebook size, and
+    # Kaggle rejects a notebook source much above 1 MB.
+    return base64.b64encode(lzma.compress(buf.getvalue(), preset=9 | lzma.PRESET_EXTREME)).decode("ascii")
 
 
 def git_stamp(root: Path = ROOT) -> tuple:
@@ -89,7 +92,7 @@ try:
     if REPO.exists():
         shutil.rmtree(REPO)
     REPO.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(PAYLOAD)), mode="r:gz") as tf:
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(PAYLOAD)), mode="r:xz") as tf:
         names = tf.getnames()
         if any(n.startswith("/") or ".." in n.split("/") for n in names):
             raise RuntimeError(f"unsafe path in payload: {names}")
