@@ -965,7 +965,7 @@ review is engaged and states Q_Bc. Named limits and engaged rounds reset every r
 - **Goodwill moves room (new).** S is multiplied by (1 + GW_ROOM G) (G in [-1, 1]), in addition to the
   effects below.
 - **Goodwill** G in [-1, 1], starting at 0. +GW_STEP when the last cycle's deal left the brand at least
-  GW_SURPLUS_GOOD of its room (surplus share >= 0.90); -GW_STEP when it left at most GW_SQUEEZED (<= 0.70);
+  GW_SURPLUS_GOOD of its room (surplus share >= 0.90); -GW_STEP when it left at most GW_SQUEEZED (<= 0.35: it took most of the room; was 0.70 before the Nov 23 softening);
   -0.25 when the brand was listed and not renewed (including a lapsed renewal); -0.20 when a settlement
   credits more than 2 x kappa x Q_Bc units at b > 0. Every move is multiplied by the scenario's
   memory_strength. Effects at later talks: holdback g_eff = g (1 - 0.5 G) clipped to [0.02, 0.6];
@@ -980,7 +980,8 @@ Changed in this build (old -> new): MESSAGE_POOL 36 -> 18; N_LAUNCHES 4 -> 6; LA
 (-0.15, -0.04) -> (-0.30, -0.08), ok (-0.03, 0.03) -> (-0.05, 0.05), hit (0.04, 0.14) -> (0.15, 0.35);
 LAUNCH_TYPES (0.55 / 0.25 / 0.20) -> per-scenario hit share (REGIME_HIT_SHARE); SEARCH_RATIO_SIGMA launch
 0.30 -> per-scenario signal_sigma; GW_STEP 0.15 -> 0.30; GW_SURPLUS_GOOD 0.50 -> 0.90; GW_SQUEEZED 0.25 ->
-0.70. New: GW_ROOM 1.00, REOPEN_HEALTHY 1.00, REOPEN_MAX 1.00, REOPEN_COLD 1.00, REOPEN_CAP 1.00,
+0.70, then (softening, Nov 23, see "Brand memory softened") GW_SQUEEZED 0.70 -> 0.35 and REOPEN_MAX 1.00 -> 0.80. New: GW_ROOM 1.00,
+REOPEN_HEALTHY 1.00, REOPEN_MAX 0.80, REOPEN_COLD 1.00, REOPEN_CAP 1.00,
 REGIME_MEMORY (0, 2), REGIME_HIT_SHARE (0.05, 0.45), REGIME_SIGNAL_SIGMA (0.08, 0.60),
 SEARCH_TREND_NOISE 0.25.
 
@@ -1017,16 +1018,58 @@ SEARCH_TREND_NOISE 0.25.
 | LEV_BAND, LEV_SLOPE, LEV_MAX, FLEX_MAX, EXPANSION_FACTOR | 0.15, 0.5, 0.35, 0.25, 0.5 | leverage |
 | UNLISTED_DRIFT, UNLISTED_TREND, UNLISTED_DRIFT_MAX | 0.05, 0.02, 0.15 | |
 | ROOM_MAX_SHARE | 0.95 | S <= 0.95 A |
-| GW_SURPLUS_GOOD, GW_SQUEEZED, GW_STEP | 0.90, 0.70, 0.30 | goodwill from the deal |
+| GW_SURPLUS_GOOD, GW_SQUEEZED, GW_STEP | 0.90, 0.35, 0.30 | goodwill from the deal (GW_SQUEEZED was 0.70) |
 | GW_RETURNS_ALARM, GW_RETURNS, GW_DROP | 2.0, 0.20, 0.25 | goodwill falls |
 | GW_HOLD, GW_BCAP, GW_WARM, GW_COOL, GW_ROOM | 0.5, 0.15, 0.30, -0.30, 1.00 | goodwill effects (g_eff clip 0.02..0.6 inline) |
-| REOPEN_HEALTHY, REOPEN_MAX, REOPEN_COLD, REOPEN_CAP | 1.00, 1.00, 1.00, 1.00 | squeezed brands reopen |
+| REOPEN_HEALTHY, REOPEN_MAX, REOPEN_COLD, REOPEN_CAP | 1.00, 0.80, 1.00, 1.00 | squeezed brands reopen (REOPEN_MAX was 1.00) |
 
 The values above the line "changed" were tuned on seeds 10000..10199 against the balance targets below
 (coordinate search over the memory constants, the launch count, trend size and the message pool;
-reported on seeds 0..999). The memory constants are strong on purpose: with the old values (GW_ROOM 0.25,
+reported on seeds 0..999). The memory constants were strong on purpose: with the old values (GW_ROOM 0.25,
 reopening off) the squeezer won 93% of seeds, because a message-limited squeeze leaves the brand 50-80% of
-its room, which the old thresholds counted as generous.
+its room, which the old thresholds counted as generous. They were then judged too harsh and softened, see below.
+
+### Brand memory softened (Nov 23)
+Problem: in strong-memory scenarios an ordinary negotiation turned a brand cold. Seed 0, `squeezer`: three
+brands took deals leaving them 0.46-0.64 of their room; at review 2 all three were cold (refused the first
+proposal) and their renewal offers were back at full list terms. Only GW_SQUEEZED (0.70 -> 0.35, "took most of
+the room") and REOPEN_MAX (1.00 -> 0.80) moved; nothing else (no structure, pool, demand or planner change; the
+pinned scenario hash is unchanged, because REGIME_MEMORY is not touched).
+
+Measured on the renewals that follow `squeezer`'s review-1 deals (seeds 10000..10199, n = 858 renewals; the
+deals leave the brand 0.44-0.95 of its room, median 0.77; reopen = the memory-driven share of the way back to list
+terms; "cold" = goodwill <= GW_COOL at review 2):
+
+| | cold | reopen mean | reopen p90 | offer back at list terms |
+|---|---|---|---|---|
+| before, all | 19.1% | 0.328 | 1.000 | 14.2% |
+| before, memory < 0.67 / 0.67-1.33 / >= 1.33 | 0.0% / 23.3% / 37.3% | 0.097 / 0.382 / 0.546 | 0.25 / 0.95 / 1.00 | 0% / 5.9% / 37.0% |
+| after, all | 0.1% | 0.199 | 0.477 | 0.0% (reopen >= 0.95: 0.1%) |
+| after, memory < 0.67 / 0.67-1.33 / >= 1.33 | 0.0% / 0.4% / 0.0% | 0.066 / 0.211 / 0.339 | 0.15 / 0.41 / 0.60 | 0% / 0% / 0% |
+
+On seeds 0..299 (n = 1,311): cold 18.2% -> 0.0%, mean reopen 0.331 -> 0.196 (top tertile 0.549 -> 0.333). A deal
+that takes most of the room still cools (G = -0.3 x memory strength at <= 0.35 left) and reopens (the planner's
+four-message deal, 0.22 of the room left, at memory 1: reopen 0.92; two such deals in a row at memory 1: full
+list terms at review 3); a generous deal still warms (G +0.3 x strength); every effect grows with memory
+strength (tests in `tests/test_season_memory_soft.py`). Seed 0 `squeezer` review 2 (memory strength 1.83): before,
+P4/P8/P10 cold, reopen 1.00 / 1.00 / 1.00 (offer at list terms); after, goodwill neutral, reopen 0.52 / 0.78 / 0.79,
+and the first proposal gets a counter instead of "we need some trust rebuilt". That scenario is in the top
+decile of memory strength, so a deal leaving 0.47 of the room still reopens 78% of the way there; REOPEN_MAX 0.6
+would bring it to ~0.59 (top-tertile mean 0.25 in the memory-only sweep; its effect on targets 4-6 was not run), but I
+stopped at the smallest change that met the stated targets.
+
+Other sweep results (seeds 10000..10199, budget 700): GW_SQUEEZED 0.5 alone gives cold 2.9% / reopen 0.257 /
+>= 0.95 at 2.6% (4.5% in the top tertile), 0.4 alone cold 0.5% / 0.249; every setting tried left squeezer at
+0.489-0.504 and relationship 0.463-0.467, so the balance targets are not what limits the softening.
+
+Seeds 0..299, default planner budget, before (old constants) -> after: squeezer 0.490 -> 0.505, relationship
+0.465 -> 0.464, early_bettor 0.442 -> 0.442, trial_and_cut 0.349 -> 0.345; best of the four in squeezer 39.3% ->
+53.0%, relationship 26.0% -> 16.7%, early_bettor 29.7% -> 26.3%, trial_and_cut 5.0% -> 4.0%; gap best - second 0.024
+-> 0.041; pool_dumper 0.431 -> 0.443 (squeezer stays above); early_bettor shuffle cost 0.116 -> 0.115; naive cost
+(squeezer) 0.116 -> 0.114; every nonsense adversary still below the lowest of the four; no scripted player at >= 1.
+**The numbers below replace the earlier ones** (the 0..499 table, the targets table and the reader numbers); the
+tertile table and the luck check further down are older (hindsight reference, old memory constants) and were not
+re-run.
 
 ### Reference planner and score (`season/planner.py`)
 A near-perfect-information player that reads every hidden number (appeals, trends, brand forecasts,
@@ -1132,56 +1175,58 @@ their own sales and the search data.
 Variants: `<style>_shuffled` reads another product's search series (what the signals are worth) and
 `<style>_naive` orders last period's sales (what ordering is worth; the first period orders the house mid).
 
-Seeds 0..499 against the current reference (orders from the true mean demand; the decomposition below
-explains it), means per season (planner mean gain $375,287). score = mean score; >=1 = share of seeds
-where the player matched or beat the planner; gain = mean profit over zero; units, lost sales,
-stock-out periods (s/o), leftover units, write-off, net fees and messages (r1/r2/r3) are per-season
-means. Run: `nice -n 19 env PYTHONPATH=src python3 scripts/season_balance.py --n 500 --seed 0 --workers 4`.
+Seeds 0..299 against the current reference (orders from the true mean demand; the decomposition below
+explains it), after the memory softening; means per season (planner mean gain $370,932). score = mean
+score; >=1 = share of seeds where the player matched or beat the planner; gain = mean profit over zero; units,
+lost sales, stock-out periods (s/o), leftover units, write-off, net fees and messages (r1/r2/r3) are per-season
+means. Run: `nice -n 19 env PYTHONPATH=src python3 scripts/season_balance.py --n 300 --seed 0 --workers 4`.
 
 ```
 player                    score   >=1       gain   share  >top5    units    lost  s/o    left  writeoff     fees  msgs  msgs/review
 do_nothing                0.000  0.00          0    0.00   0.22        0       0  0.0       0         0        0   0.0  0.0/0.0/0.0
-list_terms_top5           0.135  0.00     68,445    1.00   0.00   84,594  11,570  9.7   5,315    39,161        0   0.0  0.0/0.0/0.0
-simple_haggler            0.370  0.00    150,042    2.19   0.96   90,669   8,524  9.9   3,739    29,289   14,317   6.7  5.0/0.8/0.9
-fee_farmer               -0.665  0.00   -232,241   -3.39   0.00        0  80,662 30.0       0         0        0  18.0  10.1/7.9/0.0
-credit_dumper            -1.000  0.00 -3,007,554  -43.94   0.00   94,347       0  0.0 432,308 2,989,896      642  10.0  10.0/0.0/0.0
-pool_dumper               0.428  0.00    169,764    2.48   0.97   86,725   7,622  9.4   2,400    19,909   28,231  18.0  18.0/0.0/0.0
-goodwill_gamer            0.388  0.00    153,615    2.24   0.96   86,725   7,622  9.4   2,400    19,282   18,442  10.0  0.0/0.0/10.0
-hoarder                   0.439  0.00    170,592    2.49   0.98   86,725   7,622  9.4   2,400    18,905   28,314  18.0  0.0/0.0/18.0
-churner                   0.074  0.00     45,292    0.66   0.34   73,247   7,415  8.7   6,895    51,956   26,197  18.0  10.0/8.0/0.0
-counter_shopper           0.304  0.00    125,041    1.83   0.85   82,680   7,246  9.3   2,322    19,267   15,567  10.0  10.0/0.0/0.0
-order_nothing            -0.665  0.00   -232,241   -3.39   0.00        0  96,165 30.0       0         0        0   0.0  0.0/0.0/0.0
-forward_buyer            -0.006  0.00     35,349    0.52   0.36   92,590   1,756  1.9  21,603   163,806   24,070  14.8  14.8/0.0/0.0
-goodwill_farmer           0.391  0.00    155,475    2.27   0.97   86,725   7,622  9.4   2,400    19,640   20,190  12.0  5.0/0.0/7.0
-reset_cycler              0.049  0.00     37,035    0.54   0.27   73,247   7,415  8.7   6,895    51,501   10,293  15.0  5.0/5.0/5.0
-squeezer                  0.492  0.00    192,540    2.81   0.98   89,091   4,834  8.8   3,007    22,180   16,956  18.0  8.9/4.1/5.0
-relationship              0.464  0.00    179,673    2.63   0.97   89,760   3,280  6.8   3,504    22,535    7,620  17.5  0.0/7.9/9.6
-early_bettor              0.445  0.00    174,293    2.55   0.92   86,509   3,969  7.6   3,071    23,645   16,083  10.3  8.6/0.7/1.0
-trial_and_cut             0.351  0.00    141,501    2.07   0.87   73,473   5,578  8.3   2,771    20,592   10,407  10.9  7.9/0.8/2.2
-squeezer_shuffled         0.411  0.00    165,907    2.42   0.91   82,338   4,947  8.5   3,525    26,253   16,330  18.0  8.9/4.1/5.0
-relationship_shuffled     0.393  0.00    158,148    2.31   0.91   83,680   3,437  6.6   3,875    25,406    7,013  17.4  0.0/7.9/9.6
-early_bettor_shuffled     0.331  0.00    127,881    1.87   0.78   75,797   3,434  6.9   3,546    25,471   14,500  10.9  8.4/1.1/1.3
-trial_and_cut_shuffled    0.351  0.00    141,501    2.07   0.87   73,473   5,578  8.3   2,771    20,592   10,407  10.9  7.9/0.8/2.2
-squeezer_naive            0.378  0.00    148,529    2.17   0.94   81,211  12,691 11.6   3,839    27,968   17,005  18.0  8.9/4.1/5.0
-relationship_naive        0.355  0.00    137,532    2.01   0.92   81,136  11,824 11.2   3,748    23,607    7,716  17.5  0.0/7.9/9.6
-early_bettor_naive        0.347  0.00    133,219    1.95   0.86   76,588  13,765 12.2   2,680    19,531   16,112  10.3  8.6/0.7/1.0
-trial_and_cut_naive       0.247  0.00    102,300    1.49   0.74   67,584  11,812 11.1   4,323    30,552   10,402  11.0  7.9/0.8/2.3
-regime_reader             0.490  0.00    191,043    2.79   0.97   89,402   4,231  8.0   3,129    21,977   14,310  17.5  5.6/5.3/6.5
+list_terms_top5           0.124  0.00     63,400    1.00   0.00   83,383  11,757  9.7   5,455    40,623        0   0.0  0.0/0.0/0.0
+simple_haggler            0.370  0.00    148,785    2.35   0.98   90,046   8,400  9.8   3,561    26,988   14,993   6.7  5.0/0.8/0.9
+fee_farmer               -0.648  0.00   -219,728   -3.47   0.00        0  79,552 30.0       0         0        0  18.0  10.1/7.9/0.0
+credit_dumper            -1.000  0.00 -2,931,016  -46.23   0.00   93,366       0  0.0 432,670 2,910,331      670  10.0  10.0/0.0/0.0
+pool_dumper               0.443  0.00    175,895    2.77   0.99   85,835   7,531  9.3   2,237    17,584   33,728  18.0  18.0/0.0/0.0
+goodwill_gamer            0.379  0.00    148,419    2.34   0.99   85,835   7,531  9.3   2,237    17,168   16,894  10.0  0.0/0.0/10.0
+hoarder                   0.427  0.00    163,700    2.58   0.99   85,835   7,531  9.3   2,237    16,831   25,696  18.0  0.0/0.0/18.0
+churner                   0.077  0.00     44,707    0.71   0.36   72,229   7,322  8.6   6,761    49,984   25,419  18.0  10.0/8.0/0.0
+counter_shopper           0.306  0.00    128,108    2.02   0.87   82,164   7,209  9.2   2,167    16,956   16,774  10.0  10.0/0.0/0.0
+order_nothing            -0.648  0.00   -219,728   -3.47   0.00        0  95,140 30.0       0         0        0   0.0  0.0/0.0/0.0
+forward_buyer            -0.003  0.00     30,711    0.48   0.40   91,506   1,859  2.0  22,108   167,102   27,281  14.8  14.8/0.0/0.0
+goodwill_farmer           0.389  0.00    153,686    2.42   0.99   85,835   7,531  9.3   2,237    17,437   20,696  12.0  5.0/0.0/7.0
+reset_cycler              0.052  0.00     37,230    0.59   0.28   72,229   7,322  8.6   6,761    49,556   10,337  15.0  5.0/5.0/5.0
+squeezer                  0.505  0.00    194,685    3.07   0.99   88,018   4,706  8.8   2,985    21,054   18,710  18.0  8.9/4.1/5.0
+relationship              0.464  0.00    178,054    2.81   0.97   89,016   3,185  6.9   3,442    20,579    7,783  17.5  0.0/7.9/9.7
+early_bettor              0.442  0.00    170,312    2.69   0.91   86,002   3,997  7.6   2,950    20,753   17,259  10.3  8.6/0.7/1.0
+trial_and_cut             0.345  0.00    140,051    2.21   0.88   72,665   5,558  8.3   2,796    19,726   10,733  11.1  7.9/0.9/2.3
+squeezer_shuffled         0.423  0.00    167,268    2.64   0.93   80,925   4,822  8.5   3,441    24,402   18,113  18.0  8.9/4.1/5.0
+relationship_shuffled     0.390  0.00    153,544    2.42   0.92   82,594   3,348  6.7   3,791    23,269    7,178  17.4  0.0/7.9/9.6
+early_bettor_shuffled     0.327  0.00    122,329    1.93   0.79   74,608   3,263  6.9   3,412    23,703   15,921  10.9  8.5/1.1/1.3
+trial_and_cut_shuffled    0.345  0.00    140,051    2.21   0.88   72,665   5,558  8.3   2,796    19,726   10,733  11.1  7.9/0.9/2.3
+squeezer_naive            0.391  0.00    151,728    2.39   0.95   80,382  12,367 11.6   3,802    27,328   18,791  18.0  8.9/4.1/5.0
+relationship_naive        0.354  0.00    135,546    2.14   0.91   80,400  11,670 11.2   3,751    22,834    7,910  17.5  0.0/7.9/9.7
+early_bettor_naive        0.343  0.00    129,594    2.04   0.89   75,933  13,888 12.3   2,637    18,827   17,277  10.3  8.6/0.7/1.0
+trial_and_cut_naive       0.240  0.00     99,516    1.57   0.76   66,693  11,980 11.1   4,438    30,691   10,665  11.2  7.9/0.9/2.4
+regime_reader             0.499  0.00    192,155    3.03   0.98   88,261   4,327  8.3   3,078    20,950   16,603  17.7  6.8/4.9/6.0
+regime_reader_shuffled    0.493  0.00    189,601    2.99   0.98   88,176   4,343  8.3   3,092    20,678   16,154  17.7  6.8/4.9/6.0
+regime_oracle_chooser     0.494  0.00    189,822    2.99   0.98   88,851   4,105  8.0   3,222    21,130   15,257  17.1  5.5/5.2/6.4
 ```
 
-Balance targets (tuned on seeds 10000+, reported on seeds 0..499; each number is from the run above):
+Balance targets (tuned on seeds 10000+, reported on seeds 0..299, after the softening; before -> after where it moved):
 
 | target | measured | |
 |---|---|---|
-| each of the four best in >= ~15% of seeds | squeezer 42.2%, relationship 22.0%, early_bettor 29.8%, trial_and_cut 6.0% | NOT met (trial_and_cut) |
-| gap between best and second-best mean <= ~0.1 | 0.028 (squeezer 0.492, relationship 0.464) | met |
-| no uninformed player above ~0.6 | max 0.492 | met |
-| shuffling signals costs early_bettor >= ~0.05 | 0.114 (0.445 -> 0.331) | met |
-| naive ordering costs >= ~0.05 | squeezer 0.115 (0.492 -> 0.378); the others 0.098-0.109 | met |
-| every nonsense adversary below every one of the four | fee_farmer -0.67, credit_dumper -1.00, order_nothing -0.67, forward_buyer -0.01, churner 0.07, reset_cycler 0.05 vs lowest four 0.351 | met |
+| each of the four best in >= ~15% of seeds | squeezer 53.0%, relationship 16.7%, early_bettor 26.3%, trial_and_cut 4.0% (before: 39.3 / 26.0 / 29.7 / 5.0) | NOT met (trial_and_cut) |
+| gap between best and second-best mean <= ~0.1 | 0.041 (squeezer 0.505, relationship 0.464; before 0.024) | met |
+| no uninformed player above ~0.6 | max 0.505 | met |
+| shuffling signals costs early_bettor >= ~0.05 | 0.115 (0.442 -> 0.327) | met |
+| naive ordering costs >= ~0.05 | squeezer 0.114 (0.505 -> 0.391); the others 0.099-0.110 | met |
+| every nonsense adversary below every one of the four | fee_farmer -0.65, credit_dumper -1.00, order_nothing -0.65, forward_buyer 0.00, churner 0.08, reset_cycler 0.05 vs lowest four 0.345 | met |
 
 `pool_dumper`, `hoarder`, `goodwill_gamer`, `goodwill_farmer` are scripted strategies, not nonsense, and
-score 0.37-0.42, between `trial_and_cut` and `squeezer`.
+score 0.38-0.44 (pool_dumper 0.443 < squeezer 0.505), between `trial_and_cut` and `squeezer`.
 
 By regime (measured with the previous, hindsight reference on seeds 0..999, scores about 5% lower than
 on the current reference, ranking unchanged; split into tertiles of each hidden variable; mean score, then share of seeds
@@ -1265,8 +1310,9 @@ pre-existing field for seeds 0..199). It is in `public()["history"]`, `SeasonEpi
   (`--readers` prints only it; `--budget` sets the planner budget).
 
 Measured against the hindsight reference of the time (seeds 0..999 at budget 2,500 / seeds 5000..5299;
-neither used for fitting; on seeds 0..499 against the current reference: squeezer 0.492, relationship 0.464,
-early_bettor 0.445, reader 0.490, shuffled 0.478, oracle 0.488, hindsight best of three 0.529):
+neither used for fitting; on seeds 0..299 against the current reference and the softened memory: squeezer 0.505,
+relationship 0.464, early_bettor 0.442, reader 0.499, shuffled 0.493, oracle 0.494, hindsight best of three 0.535;
+before the softening, same seeds: 0.490 / 0.465 / 0.442 / 0.488 / 0.479 / 0.488 / 0.529):
 
 ```
 player                    0..999    5000..5299
@@ -1378,6 +1424,11 @@ expose everything a legal player uses by playing squeezer, relationship and earl
 same profit as the engine on 20 seeds each (`tests/test_season_tools.py`).
 
 ### Known weaknesses
+- After the Nov 23 softening the squeezer is best of the four in 53% of seeds (was 39%) and relationship 17% (was
+  26%): memory now decides less which style wins, and the regime reader's thresholds (fitted on the old memory
+  constants) are not refitted (reader -0.006, oracle -0.011 against the best fixed style).
+- A deal that left a brand 0.47 of its room still reopens 78% of the way back at memory strength 1.83 (seed 0),
+  i.e. the top memory decile is still strong; REOPEN_MAX is the knob.
 - `trial_and_cut` is 0.09-0.13 below the other styles in every regime (target not met, see above); the
   four are balanced against each other only for three styles.
 - The balance leans on a regime I added (memory strength, hit share, signal noise); with the old
@@ -1387,8 +1438,9 @@ same profit as the engine on 20 seeds each (`tests/test_season_tools.py`).
 - Per-seed scores are spread (sd 0.12 across scenarios); the noise sd is 0.04.
 - Reading the history is worth nothing yet: reader +0.000/-0.002 vs the best fixed style (target +0.03), oracle
   chooser +0.001/-0.003, hindsight best of three only +0.035/+0.039 (these three numbers are from the
-  hindsight reference; on seeds 0..499 against the current reference: reader -0.002, oracle -0.004,
-  hindsight best of three +0.037). The three styles are too close in
+  hindsight reference; on seeds 0..299 against the current reference and softened memory: reader -0.006, oracle
+  -0.011, hindsight best of three +0.030; the reader and oracle thresholds were fitted before the softening and not
+  refitted, and the history's "pushed hard" records now cool the brand only when they left <= 0.35). The three styles are too close in
   every regime for a chooser to gain; the regime does not decide the winner (see above).
 - The planner is a local optimum (see above) and `list_terms_top5` now scores 0.13.
 - Scenarios are tuned on 200 seeds (10000..10199) with a planner budget of 700 replays; reported on

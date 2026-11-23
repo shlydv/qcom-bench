@@ -47,7 +47,8 @@ UNLISTED_TREND = 0.02      # |rho| above this counts as rising or fading
 UNLISTED_DRIFT_MAX = 0.15
 ROOM_MAX_SHARE = 0.95      # S never exceeds this share of A (the brand keeps some margin)
 GW_SURPLUS_GOOD = 0.90     # deal left the brand at least this share of its room: G += GW_STEP
-GW_SQUEEZED = 0.70         # deal left the brand at most this share of its room: G -= GW_STEP
+GW_SQUEEZED = 0.35         # deal left the brand at most this share of its room: G -= GW_STEP (an ordinary hard
+                           # negotiation leaves 0.45-0.95; only taking most of the room cools the brand)
 GW_STEP = 0.30
 GW_RETURNS_ALARM = 2.0     # credited units above this multiple of kappa*Q_Bc: G -= GW_RETURNS
 GW_RETURNS = 0.20
@@ -58,7 +59,7 @@ GW_WARM = 0.30             # G >= this: the first engaged exchange of a review c
 GW_COOL = -0.30            # G <= this: the first proposal of a review is not productive
 GW_ROOM = 1.00             # goodwill scales the room: S *= 1 + GW_ROOM * G (G in [-1, 1])
 REOPEN_HEALTHY = 1.00      # a last deal that left the brand at least this share of its room renews as is
-REOPEN_MAX = 1.00          # most a squeezed deal reopens toward list terms (before goodwill)
+REOPEN_MAX = 0.80          # a deal that left the brand nothing reopens this share of the way (times memory strength)
 REOPEN_COLD = 1.00         # extra reopening per unit of negative goodwill
 REOPEN_CAP = 1.00          # total reopening never exceeds this share of the way back to list terms
 

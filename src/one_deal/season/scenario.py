@@ -70,7 +70,7 @@ SEARCH_TREND_NOISE = 0.25           # a launch's search series also drifts off i
 # (its own stream random.Random(f"season-history:{seed}"), so no other number of a seed moves).
 N_HIST_LAUNCHES = 8
 N_HIST_RENEWALS = 8                 # half pushed hard, half left a generous deal
-HIST_PUSHED_SURPLUS = (0.10, 0.80)  # surplus share the old deal left a pushed brand (engine: <= 0.70 squeezes)
+HIST_PUSHED_SURPLUS = (0.10, 0.80)  # surplus share the old deal left a pushed brand (engine: <= GW_SQUEEZED = 0.35 cools)
 HIST_GENEROUS_SURPLUS = (0.80, 1.00)  # ... a brand left a generous deal (engine: >= 0.90 warms)
 # bin edges of the coarse outcome shown to the player
 HIST_PUSHED_EDGES = (0.15, 0.75)    # share of the way back to list terms: < first "same terms", < second
