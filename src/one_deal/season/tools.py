@@ -116,8 +116,12 @@ TOOL_SPECS = [
         "the period's orders open. Review phase only.", {}, []),
     _fn("place_orders",
         "Free. Order stock for this period (orders phase only): whole units for each listed product, 0 to its max "
-        "order, missing products = 0. The period then plays out; the result shows what sold and the next "
-        "phase. After period 6 the season is over.",
+        "order, missing products = 0. The period then plays out. Result: sold = per product [ordered, sold, "
+        "sold_out, left]: sold_out 1 means demand exceeded your stock and sales were lost (you are not told "
+        "how many), left = units still in stock; profit = this period's profit; searches = this period's "
+        "search counts for P1..P10 in order; then the next phase (when a review opens, renewals = per "
+        "product [wholesale_price, listing_fee, revenue_share, unsold_credit]). After period 6 the season "
+        "is over.",
         {"orders": {"type": "object", "additionalProperties": {"type": "integer"},
                     "description": "Map product id -> units, e.g. {\"P1\": 1200, \"P4\": 300}."}}, ["orders"]),
 ]
@@ -429,7 +433,7 @@ def _place_orders(ep, args):
     obs = ep.place_orders(clean)
     if "error" in obs:  # pragma: no cover - everything is checked above
         raise ToolError(f"place_orders: {obs['error']}.")
-    out = {"t": t, "sold": {pid: [d["ordered"], d["sold"], int(d["sold_out"]), d["stock_left"]]
+    out = {"t": t, "cols": ["ordered", "sold", "sold_out", "left"], "sold": {pid: [d["ordered"], d["sold"], int(d["sold_out"]), d["stock_left"]]
                             for pid, d in obs["sales"].items()},
            "profit": round(ep.period_profit(t))}
     refunds = {pid: round(d["fee_refund"]) for pid, d in obs["sales"].items() if d["fee_refund"]}
