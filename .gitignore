@@ -10,3 +10,5 @@ runs/
 kaggle/results/
 video/frames/
 video/out/
+training/data/
+kaggle/02_train_eval/
