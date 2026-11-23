@@ -23,6 +23,9 @@ def main(argv=None) -> int:
         model.half()
     if torch.cuda.is_available():
         model.to("cuda")
+    from .lora_train import disable_torchao_dispatch
+
+    disable_torchao_dispatch()
     model = PeftModel.from_pretrained(model, a.adapter).merge_and_unload()
     model.save_pretrained(a.out, safe_serialization=True)
     AutoTokenizer.from_pretrained(a.base).save_pretrained(a.out)

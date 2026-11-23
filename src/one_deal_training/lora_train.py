@@ -82,6 +82,18 @@ def parse_log(path) -> list:
 
 # ---------------------------------------------------------------- training (needs torch, GPU)
 
+def disable_torchao_dispatch():
+    """Kaggle's image ships torchao 0.10; peft's LoRA dispatcher raises ImportError on any torchao
+    older than 0.16 the moment it builds a LoRA layer. We never use torchao, so tell peft it is
+    absent (first Kaggle run, Nov 23 2026, failed exactly here)."""
+    for name in ("peft.tuners.lora.torchao", "peft.import_utils"):
+        try:
+            mod = __import__(name, fromlist=["x"])
+            mod.is_torchao_available = lambda: False
+        except Exception:  # a peft without these modules has no such check
+            pass
+
+
 def build_examples(path, model_name: str, max_len: int, limit=None):
     from transformers import AutoTokenizer
 
@@ -159,6 +171,7 @@ def run(args) -> dict:
     except TypeError:
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
+    disable_torchao_dispatch()
     cfg = LoraConfig(r=args.rank, lora_alpha=args.alpha, lora_dropout=args.dropout, target_modules=LORA_TARGETS,
                      bias="none", task_type="CAUSAL_LM")
     peft_model = get_peft_model(model, cfg)
