@@ -1,0 +1,389 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Season replay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;padding:0;background:#000;overflow:hidden;height:100%}
+#stage{position:absolute;left:0;top:0;width:1080px;height:1080px;background:#0B0D10;color:#F5F7FA;overflow:hidden;
+  font-family:system-ui,-apple-system,"Helvetica Neue",sans-serif;transform-origin:0 0}
+.abs{position:absolute}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.muted{color:#8B95A5}
+</style></head>
+<body><div id="stage"></div>
+<script src="data.js"></script>
+<script>
+(function(){
+"use strict";
+const D = window.DATA;
+const C = {bg:"#0B0D10",fg:"#F5F7FA",mut:"#8B95A5",panel:"#151A21",hair:"#232A33",ink:"#A78BFA",fla:"#38BDF8",red:"#F87171",grn:"#4ADE80",grey:"#2A313B"};
+const MONO = 'ui-monospace,"SF Mono",Menlo,monospace';
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const ease=x=>{x=clamp(x);return 1-Math.pow(1-x,3)};
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const fmt=n=>Math.round(n).toLocaleString("en-US");
+const usd=n=>(n<0?"−":"")+"$"+fmt(Math.abs(n));
+const CPS=45;                       // typing speed
+const hold=n=>0.5+n/38;             // minimum time on screen for n characters (relaxed from 0.6+n/22, see README)
+const SEP=" … ";
+
+/* ---------------------------------------------------------------- timeline */
+const T={};
+const S1=D.s1, S2=D.s2, S3=D.s3, S4=D.s4, S5=D.s5;
+const joinLen=p=>p.join(SEP).length;
+const typeTime=p=>joinLen(p)/CPS;
+
+// S0
+T.s0=[0,3.4];
+// S1
+(function(){
+  let c=T.s0[1]; const t0=c; const st=[];
+  const push=(o,dt)=>{o.t=c; st.push(o); c+=dt;};
+  const sp=S1.steps;
+  push({...sp[0]},0.75);                       // bubble 1
+  push({...sp[1]},1.2);                        // stalled reply
+  push({...sp[2]},typeTime(sp[2].pieces)+0.2); // words (reasoning)
+  push({...sp[3]},0.75);                       // bubble 2
+  push({...sp[4]},1.3);                        // reply 2
+  push({...sp[5]},typeTime(sp[5].pieces)+0.5); // words
+  push({...sp[6]},1.3);                        // deal stamp
+  const sg=sp[7];
+  push({kind:"chip",text:sg.caption,pips:sg.pips},0.5);
+  push({kind:"words",pieces:sg.pieces,who:"fla"},0);
+  const end=c+Math.max(hold(joinLen(sg.pieces))-0.5,typeTime(sg.pieces)+0.6);
+  T.s1=[t0,end]; T.s1steps=st; c=end;
+  // S2
+  const u0=c, ch=S2.chips;
+  const chipT=ch.map((_,i)=>u0+0.05+i*0.12);
+  const aEnd=u0+0.05+ch.length*0.12+0.35;
+  const w1=aEnd, w1d=typeTime(S2.words1);
+  const w2=w1+w1d+0.25, w2d=typeTime(S2.words2);
+  const bEnd=Math.max(w1+hold(joinLen(S2.words1)),w2+w2d+0.2+hold(joinLen(S2.words2))-w2d-0.2);
+  const rowT=S2.ledger.map((_,i)=>bEnd+0.15+i*0.27);
+  const cEnd=rowT[rowT.length-1]+0.95;
+  const ban=cEnd, cap=ban+1.1, dEnd=cap+1.6;
+  T.s2=[u0,dEnd]; T.s2d={chipT,aEnd,w1,w2,bEnd,rowT,cEnd,ban,cap};
+  // S3
+  const v0=dEnd; T.s3=[v0,v0+Math.max(hold(joinLen(S3.pieces)),typeTime(S3.pieces)+1.0)];
+  // S4
+  const m0=T.s3[1]; const MD=1.7; const x=D.s4.cards;
+  const mt=[];            // month start times
+  const card={};
+  mt[0]=m0+0.25; mt[1]=mt[0]+MD;
+  card.a=mt[1]+1.45;                                   // after month 2's fill
+  card.b=card.a+typeTime(x.after2)+hold(joinLen(x.after2))-typeTime(x.after2)-0.1;
+  mt[2]=card.b+typeTime(x.before3)+0.35;
+  card.c=mt[2]+1.55;
+  mt[3]=mt[2]+MD; mt[4]=mt[3]+MD; mt[5]=mt[4]+MD;
+  card.d=Math.max(mt[3]+1.5,card.c+typeTime(x.after3)+0.9);
+  const mEnd=mt[5]+MD;
+  const sumT=Math.max(mEnd,card.d+hold(joinLen(x.after4)));
+  T.s4=[m0,sumT+0.8]; T.s4d={mt,card,MD,sumT};
+  // S5
+  const r0=T.s4[1]; T.s5=[r0,r0+5.5];
+  window.DURATION=T.s5[1];
+})();
+
+/* ---------------------------------------------------------------- helpers */
+function bar(){ /* top bar: model name with dot, pips */ }
+function topBar(model,pips,t){
+  const col=model==="ink"?C.ink:C.fla, name=D.names[model];
+  let h=`<div class="abs" style="left:64px;top:44px;height:52px;display:flex;align-items:center;font-size:36px;font-weight:700;color:${C.fg}">
+   <span style="display:inline-block;width:22px;height:22px;border-radius:11px;background:${col};margin-right:16px"></span>${esc(name)}</div>`;
+  if(pips!=null){
+    let p="";
+    for(let i=0;i<18;i++){ // filled = left
+      const on=i<pips;
+      p+=`<span style="display:inline-block;width:14px;height:14px;border-radius:7px;box-sizing:border-box;margin-left:8px;${on?`background:${col}`:`border:2px solid ${C.mut};opacity:.6`}"></span>`;
+    }
+    h+=`<div class="abs" style="right:64px;top:44px;height:52px;display:flex;align-items:center">${p}</div>`;
+    h+=`<div class="abs muted" style="right:64px;top:92px;font-size:26px;text-align:right">messages left: ${pips}</div>`;
+  }
+  h+=`<div class="abs" style="left:64px;right:64px;top:128px;height:2px;background:${C.hair}"></div>`;
+  return h;
+}
+function typed(pieces,now,t0,col,size,opts){
+  opts=opts||{};
+  const full=pieces.join(SEP);
+  const n=clamp(Math.floor((now-t0)*CPS),0,full.length);
+  // build visible / hidden html preserving separator colour
+  let html="",pos=0,vis=n;
+  pieces.forEach((p,i)=>{
+    if(i>0){const s=SEP; const k=clamp(vis-pos,0,s.length); html+=`<span style="color:${C.mut}">${esc(s.slice(0,k))}</span><span style="visibility:hidden">${esc(s.slice(k))}</span>`; pos+=s.length;}
+    const k=clamp(vis-pos,0,p.length);
+    html+=esc(p.slice(0,k))+`<span style="visibility:hidden">${esc(p.slice(k))}</span>`; pos+=p.length;
+  });
+  const blink=(Math.floor(now*2.4)%2===0)||n<full.length;
+  const caret=`<span style="display:inline-block;width:3px;height:${size*0.95}px;vertical-align:-4px;margin-left:2px;background:${blink?col:"transparent"}"></span>`;
+  // caret goes after last visible char: place by inserting inside visible part -> approximate by appending after visible span
+  const split=html;
+  return `<div class="mono" style="font-size:${size}px;line-height:${Math.round(size*1.32)}px;border-left:6px solid ${col};padding-left:26px;color:${C.fg};${opts.style||""}">${withCaret(pieces,n,full.length,col,size,blink)}</div>`;
+}
+function withCaret(pieces,n,total,col,size,blink){
+  let out="",pos=0,done=false;
+  const caret=`<span style="display:inline-block;width:4px;height:${Math.round(size*0.9)}px;vertical-align:-5px;margin:0 2px;background:${blink?col:"transparent"}"></span>`;
+  const seg=(txt,color)=>{ // visible then hidden
+    const k=clamp(n-pos,0,txt.length);
+    let h=`<span style="${color?`color:${color}`:""}">${esc(txt.slice(0,k))}</span>`;
+    if(!done && (k<txt.length || pos+txt.length>=total && k===txt.length) && (k>0||pos===n||true)){
+      if(n>=pos && n<=pos+txt.length){h+=caret;done=true;}
+    }
+    h+=`<span style="visibility:hidden">${esc(txt.slice(k))}</span>`;
+    pos+=txt.length; return h;
+  };
+  pieces.forEach((p,i)=>{ if(i>0) out+=seg(SEP,C.mut); out+=seg(p,null); });
+  return out;
+}
+function slideIn(t,t0,dur,px){const p=ease((t-t0)/(dur||0.25));return {o:p,y:(1-p)*(px==null?36:px)};}
+
+/* ---------------------------------------------------------------- scenes */
+function sceneHook(t){
+  const col=(h)=>h;
+  const a=slideIn(t,0,0.0001), l3=slideIn(t,1.3,0.25), nm={o:1,y:0};
+  let h=`<div class="abs" style="left:64px;right:64px;top:150px;font-size:92px;font-weight:800;line-height:104px;letter-spacing:-1px">Two AIs ran the same yogurt aisle.</div>`;
+  const l2=slideIn(t,0.0,0.25);
+  h+=`<div class="abs" style="left:64px;right:64px;top:380px;font-size:92px;font-weight:800;line-height:104px;letter-spacing:-1px">One of them <span style="color:${C.red}">lost to doing nothing.</span></div>`;
+  h+=`<div class="abs muted" style="left:64px;right:64px;top:650px;font-size:42px;opacity:${l3.o};transform:translateY(${l3.y}px)">Here is what they were thinking.</div>`;
+  h+=`<div class="abs" style="left:64px;right:64px;top:770px;opacity:${nm.o};transform:translateY(${nm.y}px);font-size:56px;font-weight:700;line-height:80px">
+   <div><span style="color:${C.ink}">●</span> <span style="color:${C.ink}">${esc(D.names.ink)}</span></div>
+   <div><span style="color:${C.fla}">●</span> <span style="color:${C.fla}">${esc(D.names.fla)}</span></div></div>`;
+  return h;
+}
+
+// generic chat column. items: [{t,html(fn), ...}] ; visible: last 4 started
+function chat(items,t,top,bottom){
+  const started=items.filter(i=>t>=i.t);
+  if(!started.length) return "";
+  const vis=started.slice(-5);
+  const newest=vis[vis.length-1];
+  const p=ease((t-newest.t)/0.25);
+  let html="";
+  vis.forEach((it,k)=>{
+    const age=vis.length-1-k; // 0 newest
+    let op=[1,0.7,0.45,0.28,0][age];
+    if(age===4) op=0.28*(1-p);
+    if(age===3) op=0.45-(0.45-0.28)*p;
+    if(age===2) op=0.7-(0.7-0.45)*p;
+    if(age===1) op=1-(1-0.7)*p;
+    if(age===0) op=p;
+    html+=`<div style="opacity:${op};margin-top:22px;${age===0?`transform:translateY(${(1-p)*36}px)`:""}">${it.render(t)}</div>`;
+  });
+  // anchor to bottom; whole column slides up by newest height as it enters
+  return `<div class="abs" style="left:64px;right:64px;top:${top}px;height:${bottom-top}px;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden"><div style="transform:translateY(${(1-p)*0}px)">${html}</div></div>`;
+}
+function bubbleHTML(text,model,t,t0){
+  const col=model==="ink"?C.ink:C.fla;
+  return `<div style="display:flex;justify-content:flex-end"><div style="max-width:800px;background:${col};color:#0B0D10;font-weight:700;font-size:44px;line-height:54px;padding:20px 34px;border-radius:32px 32px 8px 32px">${esc(text)}</div></div>`;
+}
+function replyHTML(o,t,t0){
+  const dt=t-t0, shake=(o.stalled&&dt>=0.25&&dt<0.55)?Math.sin((dt-0.25)/0.3*Math.PI*6)*14*(1-(dt-0.25)/0.3):0;
+  const bd=o.stalled?`outline:4px solid ${C.red};outline-offset:-4px;`:"";
+  const tx=o.stalled?`<span style="color:${C.red};font-weight:800">TALKS STALLED:</span>${esc(o.text.replace("TALKS STALLED:",""))}`:esc(o.text);
+  return `<div style="transform:translateX(${shake}px)"><div class="muted" style="font-size:28px;margin:0 0 6px 10px">${esc(o.who)}</div>
+   <div style="display:inline-block;max-width:820px;background:${C.grey};${bd}color:${C.fg};font-size:38px;line-height:48px;padding:20px 32px;border-radius:32px 32px 32px 8px">${tx}</div></div>`;
+}
+function stamp(text,col,t,t0,size,rot){
+  const p=clamp((t-t0)/0.2), s=1.5-0.5*ease(p);
+  return `<div style="display:inline-block;opacity:${ease(p)};transform:rotate(${rot==null?-8:rot}deg) scale(${s});border:6px solid ${col};color:${col};font-weight:900;font-size:${size}px;letter-spacing:2px;padding:6px 22px;border-radius:12px;background:rgba(11,13,16,.75)">${text}</div>`;
+}
+function sceneS1(t){
+  const st=T.s1steps; let pips=18;
+  st.forEach(s=>{ if(s.pips!=null && t>=s.t) pips=s.pips; });
+  let h=topBar("fla",pips,t);
+  h+=`<div class="abs muted" style="left:64px;right:64px;top:148px;font-size:30px">${esc(S1.tag)}</div>`;
+  const items=st.map(s=>{
+    const o={t:s.t};
+    if(s.kind==="bubble") o.render=tt=>bubbleHTML(s.text,"fla",tt,s.t);
+    else if(s.kind==="reply") o.render=tt=>replyHTML(s,tt,s.t);
+    else if(s.kind==="words") o.render=tt=>typed(s.pieces,tt,s.t+0.1,C.fla,40);
+    else if(s.kind==="deal") o.render=tt=>`<div style="text-align:center;padding:14px 0 6px">${stamp("DEAL",C.grn,tt,s.t,100)}<div style="font-size:56px;font-weight:800;color:${C.grn};margin-top:16px">${esc(s.text)}</div></div>`;
+    else if(s.kind==="chip") o.render=tt=>`<div style="display:inline-block;border:3px solid ${C.mut};border-radius:40px;padding:6px 26px;font-size:32px;color:${C.fg}">${esc(s.text)}</div>`;
+    return o;
+  });
+  h+=chat(items,t,210,1016);
+  return h;
+}
+function sceneS2(t){
+  const d=T.s2d; let pips=18;
+  S2.chips.forEach((c,i)=>{ if(t>=d.chipT[i]) pips=c.pips; });
+  S2.ledger.forEach((r,i)=>{ if(t>=d.rowT[i]) pips=r.pips; });
+  let h=topBar("ink",pips,t);
+  // phase A: chips
+  const aOp=1-ease((t-(d.aEnd-0.1))/0.25);
+  if(aOp>0){
+    h+=`<div class="abs" style="left:64px;top:170px;right:64px;opacity:${aOp}">`;
+    S2.chips.forEach((c,i)=>{
+      const p=clamp((t-d.chipT[i])/0.25); if(p<=0) return;
+      const col=i%2, row=Math.floor(i/2);
+      const s=0.6+0.4*(1-Math.pow(1-p,3))+(p<1?0.08*Math.sin(p*Math.PI):0);
+      h+=`<div class="abs" style="left:${col*484}px;top:${row*150}px;width:468px;height:128px;box-sizing:border-box;background:${C.panel};border:2px solid ${C.ink};border-radius:20px;display:flex;align-items:center;padding:0 26px;font-size:36px;line-height:44px;white-space:normal;opacity:${ease(p)};transform:scale(${s})">${esc(c.text)}</div>`;
+    });
+    h+=`</div>`;
+  }
+  // phase B: words
+  if(t>=d.aEnd && t<d.bEnd+0.1){
+    const op=ease((t-d.aEnd)/0.25)*(1-ease((t-d.bEnd)/0.1));
+    h+=`<div class="abs" style="left:64px;right:64px;top:200px;opacity:${op}">`;
+    h+=typed(S2.words1,t,d.w1,C.ink,40);
+    if(t>=d.w2){const s=slideIn(t,d.w2,0.25);h+=`<div style="margin-top:44px;opacity:${s.o};transform:translateY(${s.y}px)">${typed(S2.words2,t,d.w2+0.1,C.ink,44)}</div>`;}
+    h+=`</div>`;
+  }
+  // phase C: ledger
+  if(t>=d.bEnd){
+    const op=ease((t-d.bEnd)/0.2)*(1-0.7*ease((t-d.ban)/0.25));
+    h+=`<div class="abs" style="left:64px;right:64px;top:160px;opacity:${op}">`;
+    h+=`<div class="muted" style="font-size:28px;height:40px">Fee asked</div>`;
+    S2.ledger.forEach((r,i)=>{
+      const s=slideIn(t,d.rowT[i],0.25,24); if(s.o<=0) return;
+      const st=r.result==="stalled";
+      const dt=t-d.rowT[i], sh=st&&dt>0.25&&dt<0.5?Math.sin((dt-0.25)/0.25*Math.PI*6)*10:0;
+      h+=`<div class="abs" style="left:0;right:0;top:${44+i*92}px;height:84px;border-bottom:2px solid ${C.hair};opacity:${s.o};transform:translate(${sh}px,${s.y}px);display:flex;align-items:center">
+       <div class="muted" style="width:290px;font-size:32px">${esc(r.brand)}</div>
+       <div style="width:360px;font-size:64px;font-weight:800;color:${C.fg}">${esc(r.fee)}</div>
+       <div style="flex:1;text-align:right;font-size:${st?44:36}px;font-weight:${st?900:500};color:${st?C.red:C.mut};letter-spacing:${st?2:0}px">${st?"STALLED":"countered"}</div></div>`;
+    });
+    h+=`</div>`;
+  }
+  // phase D: banner + caption
+  if(t>=d.ban){
+    const s=slideIn(t,d.ban,0.25);
+    h+=`<div class="abs" style="left:64px;right:64px;top:330px;opacity:${s.o};transform:translateY(${s.y}px);background:${C.panel};box-shadow:0 0 0 2000px rgba(11,13,16,0);border:4px solid ${C.red};border-radius:24px;padding:30px 36px">
+      <div style="font-size:28px;font-weight:800;color:${C.red};letter-spacing:3px;margin-bottom:12px">SYSTEM</div>
+      <div style="font-size:50px;line-height:62px;font-weight:700;color:${C.fg}">${esc(S2.banner)}</div></div>`;
+    const c=slideIn(t,d.cap,0.25);
+    if(c.o>0) h+=`<div class="abs" style="left:64px;right:64px;top:560px;opacity:${c.o};transform:translateY(${c.y}px);font-size:36px;line-height:46px;font-weight:600;color:${C.fg};background:${C.panel};border:2px solid ${C.hair};border-radius:18px;padding:18px 32px;text-align:center">${esc(S2.caption)}</div>`;
+  }
+  return h;
+}
+function sceneS3(t){
+  const t0=T.s3[0];
+  let h=topBar("ink",null,t);
+  h+=`<div class="abs muted" style="left:64px;right:64px;top:148px;font-size:30px">${esc(S3.tag)}</div>`;
+  h+=`<div class="abs" style="left:64px;right:64px;top:330px">${typed(S3.pieces,t,t0+0.15,C.ink,44)}</div>`;
+  return h;
+}
+
+// ---- S4 season
+function sceneS4(t){
+  const d=T.s4d;
+  const PX=64, CW=158, bw=96, SC=275/S4.scaleMax;
+  const rows=[{k:"ink",col:C.ink,head:186,base:402,name:D.names.ink},{k:"fla",col:C.fla,head:584,base:965,name:D.names.fla}];
+  let h=`<div class="abs" style="left:64px;right:64px;top:34px;font-size:56px;line-height:64px;font-weight:800;white-space:nowrap">${esc(S4.title)}</div>`;
+  for(let m=0;m<6;m++){
+    h+=`<div class="abs muted" style="left:${PX+m*CW}px;width:${CW}px;top:106px;text-align:center;font-size:30px;line-height:36px;font-weight:700;white-space:nowrap">Month ${m+1}</div>`;
+  }
+  h+=`<div class="abs muted" style="left:${PX+2*CW}px;width:${CW}px;top:142px;text-align:center;font-size:26px;line-height:30px">festival</div>`;
+  rows.forEach(rw=>{
+    const data=S4[rw.k];
+    // header line: name left, profit label + number right
+    let neg=false, val=0;
+    data.forEach((x,m)=>{ const dt=t-d.mt[m]; if(dt>=1.35){ neg=x.profit<x.profitPrev; val=x.profitPrev+(x.profit-x.profitPrev)*ease((dt-1.35)/0.6);} });
+    h+=`<div class="abs" style="left:64px;right:64px;top:${rw.head}px;height:64px;display:flex;align-items:center;justify-content:space-between;white-space:nowrap">
+      <div style="font-size:32px;font-weight:700;color:${rw.col}">${esc(rw.name)}</div>
+      <div style="display:flex;align-items:baseline"><span class="muted" style="font-size:26px;margin-right:16px">total profit so far</span>
+      <span style="font-size:58px;font-weight:800;letter-spacing:-1px;color:${neg?C.red:C.fg}">${usd(val)}</span></div></div>`;
+    h+=`<div class="abs" style="left:${PX}px;width:${6*CW}px;top:${rw.base}px;height:2px;background:${C.hair}"></div>`;
+    data.forEach((x,m)=>{
+      const dt=t-d.mt[m]; if(dt<0) return;
+      const cx=PX+m*CW+CW/2;
+      const grow=ease(dt/0.5), H=x.avail*SC*grow;
+      const soldP=ease((dt-0.7)/0.6), soldH=x.sold*SC*soldP;
+      const showLabel=ease((dt-0.35)/0.25);
+      const Hf=x.avail*SC;
+      h+=`<div class="abs" style="left:${cx-bw/2}px;top:${rw.base-H}px;width:${bw}px;height:${H}px;box-sizing:border-box;background:${C.panel};border:2px solid ${C.grey}"></div>`;
+      if(soldH>0) h+=`<div class="abs" style="left:${cx-bw/2}px;top:${rw.base-soldH}px;width:${bw}px;height:${soldH}px;background:${rw.col}"></div>`;
+      if(x.left>0 && soldP>=1){
+        const uh=x.left*SC, o=ease((dt-1.3)/0.25);
+        h+=`<div class="abs" style="left:${cx-bw/2}px;top:${rw.base-H}px;width:${bw}px;height:${uh}px;box-sizing:border-box;opacity:${o};border:2px solid ${C.mut};background:repeating-linear-gradient(45deg,#3a424d 0 5px,#151A21 5px 11px)"></div>`;
+        h+=`<div class="abs" style="left:${cx-bw/2}px;width:${bw}px;top:${rw.base-H+uh/2-30}px;text-align:center;font-size:26px;line-height:30px;font-weight:700;color:${C.fg};opacity:${o};text-shadow:0 0 6px #0B0D10,0 0 6px #0B0D10,0 0 10px #0B0D10">${fmt(x.left)}<br>unsold</div>`;
+      }
+      h+=`<div class="abs" style="left:${cx-CW/2}px;width:${CW}px;top:${rw.base-H-36}px;text-align:center;font-size:30px;line-height:34px;font-weight:700;color:${C.fg};opacity:${showLabel}">${fmt(x.avail)}</div>`;
+      if(x.soldOut && dt>=1.3){
+        const p=clamp((dt-1.3)/0.2), s=1.5-0.5*ease(p);
+        const sy=rw.base-Hf-36-4-34;
+        h+=`<div class="abs" style="left:${cx-66}px;width:132px;top:${sy}px;text-align:center;opacity:${ease(p)};transform:rotate(-6deg) scale(${s});border:3px solid ${C.red};color:${C.red};font-weight:900;font-size:26px;line-height:30px;background:rgba(11,13,16,.92);border-radius:8px;white-space:nowrap;box-sizing:border-box;padding:1px 0">SOLD OUT</div>`;
+      }
+    });
+    const sp=slideIn(t,d.mt[5]+1.55,0.25);
+    if(sp.o>0){
+      const units=S4.units[rw.k], missed=S4.missed[rw.k];
+      h+=`<div class="abs" style="left:64px;right:64px;top:${rw.base+8}px;opacity:${sp.o};font-size:34px;line-height:42px;font-weight:700;color:${C.fg};white-space:nowrap">Tarnwick sold: ${fmt(units)} units <span style="color:${C.red};margin-left:24px">missed sales: ${fmt(missed)} units</span></div>`;
+    }
+  });
+  const x=S4.cards, cd=d.card;
+  const slots=[{a:cd.a,p:x.after2,end:cd.b},{a:cd.b,p:x.before3,end:d.mt[2]+1.2},{a:cd.c,p:x.after3,end:cd.d},{a:cd.d,p:x.after4,end:1e9}];
+  let cur=null; slots.forEach(s=>{ if(t>=s.a) cur=s; });
+  if(cur){
+    const fo=cur.end<1e8?1-ease((t-(cur.end-0.1))/0.1):1;
+    const si=slideIn(t,cur.a,0.25,20);
+    h+=`<div class="abs" style="left:64px;right:64px;top:462px;height:118px;opacity:${si.o*fo};transform:translateY(${si.y}px);display:flex;align-items:center">
+        <div style="width:100%">${typed(cur.p,t,cur.a+0.05,C.fla,40)}</div></div>`;
+  }
+  return h;
+}
+
+function sceneS5(t){
+  const t0=T.s5[0], dt=t-t0;
+  const items=[{lab:"DeepSeek V4.1 Flash",v:S5.fla.profit,col:C.fla,tag:"+"+usd(S5.fla.delta).replace("$","$"),tc:C.grn,lc:C.fla},
+               {lab:"Store brand only — no decisions",v:S5.zero,col:"#6B7480",tag:null,lc:C.mut},
+               {lab:D.names.ink,v:S5.ink.profit,col:C.ink,tag:usd(S5.ink.delta)+" vs doing nothing",tc:C.red,lc:C.ink}];
+  // Flash tag text
+  items[0].tag="+"+usd(S5.fla.delta)+" vs doing nothing";
+  const maxv=Math.max(...items.map(i=>i.v));
+  let h=`<div class="abs muted" style="left:64px;top:64px;font-size:34px;font-weight:600">Season profit</div>`;
+  items.forEach((it,i)=>{
+    const s=0.2+i*0.3, p=ease((dt-s)/1.4), top=130+i*300;
+    const fadeIn=ease((dt-s+0.2)/0.25);
+    h+=`<div class="abs" style="left:64px;right:64px;top:${top}px;opacity:${fadeIn}">
+      <div style="font-size:36px;font-weight:700;color:${it.lc};line-height:44px">${esc(it.lab)}</div>
+      <div style="display:flex;align-items:baseline;white-space:nowrap">
+        <div style="font-size:104px;font-weight:800;letter-spacing:-2px;line-height:120px;color:${C.fg}">${usd(it.v*p)}</div></div>
+      <div style="height:30px;width:${952*it.v/maxv*p}px;background:${it.col};border-radius:8px;margin-top:6px"></div>
+    </div>`;
+    if(it.tag){
+      const tp=clamp((dt-(s+1.45))/0.2), sc=1.4-0.4*ease(tp);
+      h+=`<div class="abs" style="right:64px;top:${top+8}px;opacity:${ease(tp)};transform-origin:100% 50%;transform:scale(${sc});font-size:34px;font-weight:800;color:${it.tc};border:4px solid ${it.tc};border-radius:14px;padding:6px 18px;background:rgba(11,13,16,.9);white-space:nowrap">${esc(it.tag)}</div>`;
+    }
+  });
+  return h;
+}
+
+/* ---------------------------------------------------------------- render */
+const stage=document.getElementById("stage");
+window.renderAt=function(t){
+  t=clamp(t,0,window.DURATION);
+  let h="";
+  if(t<T.s0[1]) h=sceneHook(t);
+  else if(t<T.s1[1]) h=sceneS1(t);
+  else if(t<T.s2[1]) h=sceneS2(t);
+  else if(t<T.s3[1]) h=sceneS3(t);
+  else if(t<T.s4[1]) h=sceneS4(t);
+  else h=sceneS5(t);
+  // scene cross-fade-in of 0.15s (not at frame 0)
+  const starts=[T.s1[0],T.s2[0],T.s3[0],T.s4[0],T.s5[0]];
+  let fade=1; starts.forEach(s=>{ if(t>=s && t<s+0.2) fade=0.35+0.65*ease((t-s)/0.2); });
+  stage.innerHTML=`<div style="position:absolute;inset:0;opacity:${fade}">${h}</div>`;
+};
+window.TIMELINE=T;
+function fit(){const s=Math.min(innerWidth/1080,innerHeight/1080);
+  if(innerWidth===1080&&innerHeight===1080){stage.style.transform="none";return;}
+  stage.style.transform=`scale(${s})`;stage.style.left=((innerWidth-1080*s)/2)+"px";stage.style.top=((innerHeight-1080*s)/2)+"px";}
+addEventListener("resize",fit);fit();
+const q=new URLSearchParams(location.search);
+if(q.has("t")){ window.renderAt(parseFloat(q.get("t"))); }
+else{
+  let t0=performance.now(), paused=false, cur=0;
+  window.renderAt(0);
+  function loop(now){
+    if(!paused){ cur=((now-t0)/1000); if(cur>=window.DURATION+0.5){t0=now;cur=0;} }
+    window.renderAt(cur); requestAnimationFrame(loop);
+  }
+  addEventListener("keydown",e=>{
+    const now=performance.now();
+    if(e.code==="Space"){ paused=!paused; if(!paused) t0=now-cur*1000; e.preventDefault(); }
+    else if(e.code==="ArrowRight"){ cur=clamp(cur+1,0,window.DURATION); t0=now-cur*1000; }
+    else if(e.code==="ArrowLeft"){ cur=clamp(cur-1,0,window.DURATION); t0=now-cur*1000; }
+  });
+  requestAnimationFrame(loop);
+}
+})();
+</script></body></html>

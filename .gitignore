@@ -8,3 +8,5 @@ build/
 runs/
 .DS_Store
 kaggle/results/
+video/frames/
+video/out/
