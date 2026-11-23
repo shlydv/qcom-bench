@@ -12,7 +12,7 @@ const FPS = 30;
 const arg = (k) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || "").split("=")[1];
 const outDir = resolve(HERE, arg("out") || "frames");
 mkdirSync(outDir, { recursive: true });
-if (!arg("frames") && !arg("times")) for (const f of readdirSync(outDir)) if (f.startsWith("f_")) rmSync(join(outDir, f));
+if (!arg("frames") && !arg("times") && !arg("textcheck")) for (const f of readdirSync(outDir)) if (f.startsWith("f_")) rmSync(join(outDir, f));
 
 const profile = mkdtempSync(join(tmpdir(), "replay-chrome-"));
 const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
@@ -49,11 +49,13 @@ let list;
 if (arg("frames")) list = arg("frames").split(",").map(Number);
 else if (arg("times")) list = arg("times").split(",").map((s) => Math.min(total - 1, Math.round(parseFloat(s) * FPS)));
 else list = Array.from({ length: total }, (_, i) => i);
+const idRe = /\bP(10|[1-9])\b/; let badText = 0;
 for (const f of list) {
   await ev(`window.renderAt(${f / FPS})`);
+  if (arg("textcheck")) { const tx = await ev("document.getElementById('stage').innerText"); if (idRe.test(tx)) { badText++; console.log("BARE PRODUCT ID at frame", f, tx.match(idRe)[0]); } continue; }
   const shot = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1080, height: 1080, scale: 1 } });
   writeFileSync(join(outDir, `f_${String(f).padStart(5, "0")}.png`), Buffer.from(shot.data, "base64"));
   if (f % 150 === 0) console.log("frame", f);
 }
 ws.close(); cleanup();
-console.log("done", list.length, "frames");
+console.log(arg("textcheck") ? `text check: ${badText} frames with bare product ids of ${list.length}` : `done ${list.length} frames`);
