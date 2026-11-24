@@ -45,7 +45,8 @@ while time.time() < end:
     s = status()
     text = grab_log()
     hit = [m for m in markers if m in text]
-    if hit or not any(k in s for k in ("RUNNING", "QUEUED")):
+    # only a final status ends the watch; a failed status call (network drop) is retried next round
+    if hit or any(f"KernelWorkerStatus.{k}" in s for k in ("COMPLETE", "ERROR", "CANCEL")):
         print(time.strftime("%H:%M"), "STOP:", "marker " + str(hit) if hit else s)
         print(tail(text))
         sys.exit(0)
