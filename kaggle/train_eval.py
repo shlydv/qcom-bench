@@ -301,10 +301,11 @@ def served_name(model: str) -> str:
     return BASE if model == "base" else model
 
 
-def make_client(ctx: Ctx, arm: dict, gpu: int):
+def make_client(ctx: Ctx, arm: dict, gpu: int, sampling: Optional[dict] = None):
     port = ctx.servers[gpu]["port"]
     return qc.QwenCompletionsClient(f"http://127.0.0.1:{port}/v1", served_name(arm["model"]), get_render(ctx),
-                                    context_len=MAX_MODEL_LEN, enable_thinking=arm["enable_thinking"], **SAMPLING)
+                                    context_len=MAX_MODEL_LEN, enable_thinking=arm["enable_thinking"],
+                                    **(SAMPLING if sampling is None else sampling))
 
 
 def _post(url, body, timeout=300):
@@ -433,9 +434,9 @@ def available_arms(ctx: Ctx, adapters: dict) -> list:
 
 
 def _play(ctx: Ctx, arm: dict, gpu: int, shard_idx: int, env: str, seeds: list, out_root: Path, deadline_abs: float,
-          episode_timeout: float, label: str, workers: int):
+          episode_timeout: float, label: str, workers: int, sampling: Optional[dict] = None):
     out = out_root / env / arm["arm"] / f"shard{shard_idx}"
-    client = make_client(ctx, arm, gpu)
+    client = make_client(ctx, arm, gpu, sampling)
     minutes = max(0.5, (deadline_abs - time.time()) / 60)
     cfg = {"arm": arm["arm"], "request_model": served_name(arm["model"]), "serve_mode": ctx.mode, "gpu": gpu,
            "enable_thinking": arm["enable_thinking"], "sampling": client.settings(), "base_model": BASE,
@@ -679,7 +680,7 @@ def stage_eval(ctx: Ctx):
     stop_servers(ctx)
 
 
-def stage_reports(ctx: Ctx):
+def stage_reports(ctx: Ctx, pairs=None):
     arms = [a["arm"] for a in ctx.arms]
     envs = [p["env"] for p in ctx.phases]
     for env in envs:
@@ -693,7 +694,7 @@ def stage_reports(ctx: Ctx):
                 txt = f"report failed: {type(e).__name__}: {e}"
             (d / "report.txt").write_text(txt + "\n")
             log(f"\n##### report: {env} / {arm}\n{txt}")
-    s = sm.summarize(ctx.runs_dir, arms, envs, HELDOUT)
+    s = sm.summarize(ctx.runs_dir, arms, envs, HELDOUT, pairs=pairs)
     log("\n" + sm.format_summary(s))
 
 

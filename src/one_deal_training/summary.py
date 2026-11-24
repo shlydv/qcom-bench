@@ -154,14 +154,15 @@ PAIRS = (("filtered", "control"), ("filtered", "base-nothink"), ("filtered", "ba
 
 def summarize(runs_root, arms, envs, heldout_style: Optional[str], *, train_dirs: Optional[dict] = None,
               versions: Optional[dict] = None, timings: Optional[dict] = None, errors=None,
-              extra: Optional[dict] = None) -> dict:
+              extra: Optional[dict] = None, pairs=None) -> dict:
+    pairs = PAIRS if pairs is None else pairs
     out = {"heldout_style": heldout_style, "arms": list(arms), "envs": list(envs), "results": {}, "paired": {},
            "training": {}, "versions": versions or {}, "timings_min": timings or {}, "stage_errors": list(errors or [])}
     for env in envs:
         recs = {arm: arm_records(runs_root, env, arm) for arm in arms}
         out["results"][env] = {arm: score_stats(r, heldout_style if env == "styles" else None)
                                for arm, r in recs.items() if r}
-        out["paired"][env] = {f"{a}-{b}": paired(recs[a], recs[b]) for a, b in PAIRS
+        out["paired"][env] = {f"{a}-{b}": paired(recs[a], recs[b]) for a, b in pairs
                               if a in recs and b in recs and recs[a] and recs[b]}
     for name, d in (train_dirs or {}).items():
         out["training"][name] = loss_curve(d)
