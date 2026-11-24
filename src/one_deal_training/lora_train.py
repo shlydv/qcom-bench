@@ -94,7 +94,10 @@ def disable_torchao_dispatch():
             pass
 
 
-def build_examples(path, model_name: str, max_len: int, limit=None):
+KEEP_ALL_REASONING = 10 ** 6
+
+
+def build_examples(path, model_name: str, max_len: int, limit=None, keep_reasoning_turns: int = 0):
     from transformers import AutoTokenizer
 
     from .sft_text import encode_game, hf_renderer, read_games
@@ -104,7 +107,7 @@ def build_examples(path, model_name: str, max_len: int, limit=None):
     games = read_games(path, limit)
     examples, skipped = [], {"too_long": 0, "ends_on_assistant": 0}
     for g in games:
-        ex, why = encode_game(g, tok, render, max_len)
+        ex, why = encode_game(g, tok, render, max_len, keep_reasoning_turns)
         if ex is None:
             skipped[why] += 1
         else:
@@ -146,7 +149,8 @@ def run(args) -> dict:
 
     torch.manual_seed(args.seed)
     random.seed(args.seed)
-    examples, skipped, n_read = build_examples(args.data, args.model, args.max_len, args.limit_games)
+    examples, skipped, n_read = build_examples(args.data, args.model, args.max_len, args.limit_games,
+                                                 KEEP_ALL_REASONING if args.keep_reasoning else 0)
     if not examples:
         raise RuntimeError(f"no usable training sequences in {args.data} (read {n_read}, skipped {skipped})")
     n = len(examples)
@@ -187,7 +191,7 @@ def run(args) -> dict:
     peft_model.train()
 
     meta = {"model": args.model, "data": str(args.data), "n_games_read": n_read, "n_games": n, "skipped": skipped,
-            "total_steps": total, "args": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
+            "keep_reasoning": bool(args.keep_reasoning), "total_steps": total, "args": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
             "stopped": None}
     step = 0
     skipped_steps = 0
@@ -282,6 +286,8 @@ def parse_args(argv=None):
     ap.add_argument("--limit-games", type=int, default=0, help="use only the first N games (smoke test)")
     ap.add_argument("--time-limit-min", type=float, default=0, help="wall clock limit: stop cleanly and save")
     ap.add_argument("--log-every", type=int, default=20)
+    ap.add_argument("--keep-reasoning", action="store_true",
+                    help="render every assistant turn's reasoning_content as a <think> block (in the loss)")
     return ap.parse_args(argv)
 
 

@@ -65,21 +65,26 @@ def jinja_renderer(tokenizer_config_path) -> Callable:
 
 # ---------------------------------------------------------------- text
 
-def template_messages(messages: list) -> list:
-    """The same conversion the inference client applies (`qwen_client.to_template_messages`)."""
+def template_messages(messages: list, keep_reasoning_turns: int = 0) -> list:
+    """The same conversion the inference client applies (`qwen_client.to_template_messages`).
+    keep_reasoning_turns > 0 passes `reasoning_content` of the last k assistant turns on to the template,
+    which renders it as a `<think>` block right after `<|im_start|>assistant\\n` (inside the loss span)."""
     from qwen_client import to_template_messages  # kaggle/qwen_client.py; on sys.path in the notebook
-    return to_template_messages(messages, keep_reasoning_turns=0)
+    return to_template_messages(messages, keep_reasoning_turns=keep_reasoning_turns)
 
 
-def full_text(render: Callable, messages: list, tools: list) -> str:
+def full_text(render: Callable, messages: list, tools: list, keep_reasoning_turns: int = 0) -> str:
     if not messages or messages[-1].get("role") == "assistant":
         raise ValueError("conversation ends on an assistant message (the template would add an empty think block)")
-    return render(template_messages(messages), tools, enable_thinking=True, add_generation_prompt=False)
+    return render(template_messages(messages, keep_reasoning_turns), tools, enable_thinking=True,
+                  add_generation_prompt=False)
 
 
-def inference_prompt(render: Callable, history: list, tools: list, enable_thinking: bool = True) -> str:
+def inference_prompt(render: Callable, history: list, tools: list, enable_thinking: bool = True,
+                     keep_reasoning_turns: int = 0) -> str:
     """What the Qwen client sends for the next turn after `history` (the same render call)."""
-    return render(template_messages(history), tools, enable_thinking=enable_thinking, add_generation_prompt=True)
+    return render(template_messages(history, keep_reasoning_turns), tools, enable_thinking=enable_thinking,
+                  add_generation_prompt=True)
 
 
 def assistant_spans(text: str) -> list:
@@ -112,11 +117,11 @@ def labels_from_offsets(ids: Sequence[int], offsets: Sequence[tuple], spans: Seq
     return labels
 
 
-def encode_game(game: dict, tok, render: Callable, max_len: int = 8192) -> tuple:
+def encode_game(game: dict, tok, render: Callable, max_len: int = 8192, keep_reasoning_turns: int = 0) -> tuple:
     """(example, skip_reason). example = {"input_ids", "labels", "n_tokens", "n_loss_tokens", "id"};
     skip_reason is "too_long" or "ends_on_assistant" (then example is None)."""
     try:
-        text = full_text(render, game["messages"], game["tools"])
+        text = full_text(render, game["messages"], game["tools"], keep_reasoning_turns)
     except ValueError:
         return None, "ends_on_assistant"
     spans = assistant_spans(text)

@@ -16,6 +16,9 @@ from typing import Iterable, Optional
 CHARS_PER_TOKEN = 3.5
 DROP_RULES = ("no_scored_record", "tool_errors", "text_only_turns", "abandoned", "no_score",
               "bad_tool_arguments", "heldout_style")
+# Only applied (and only counted) when reasoning is kept; not part of DROP_RULES so existing stats are unchanged.
+REASONING_DROP_RULE = "reasoning_has_special_tokens"
+REASONING_FORBIDDEN = ("<|im_start|>", "<|im_end|>", "<think>", "</think>", "<tool_call>", "</tool_call>")
 
 
 def tool_specs() -> list:
@@ -53,8 +56,25 @@ def _content(v) -> str:
     return "" if v is None or v == "None" or not isinstance(v, str) else v
 
 
-def clean_messages(messages: list) -> list:
-    """OpenAI-style conversation without the teacher's reasoning. Raises ValueError on tool-call
+def _reasoning(m: dict) -> Optional[str]:
+    """The teacher's reasoning of one assistant message (`reasoning`, else `reasoning_content`) without
+    leading/trailing newlines, or None when absent or empty."""
+    for key in ("reasoning", "reasoning_content"):
+        v = m.get(key)
+        if isinstance(v, str) and v.strip("\n"):
+            return v.strip("\n")
+    return None
+
+
+def has_special_tokens(messages: list) -> bool:
+    """True when any kept reasoning_content contains a chat-template control string."""
+    return any(any(t in m["reasoning_content"] for t in REASONING_FORBIDDEN)
+               for m in messages if m.get("role") == "assistant" and m.get("reasoning_content"))
+
+
+def clean_messages(messages: list, keep_reasoning: bool = False) -> list:
+    """OpenAI-style conversation, by default without the teacher's reasoning (with keep_reasoning each
+    assistant message that has reasoning gets it as `reasoning_content`). Raises ValueError on tool-call
     arguments that are not valid JSON. Arguments are re-serialised with `json.dumps` (default
     separators), exactly what the Qwen client stores when it parses a model's tool call, so the
     history of a trained game looks the same as the history at inference."""
@@ -67,6 +87,9 @@ def clean_messages(messages: list) -> list:
             out.append({"role": "tool", "tool_call_id": m.get("tool_call_id"), "content": _content(m.get("content"))})
         elif role == "assistant":
             d = {"role": "assistant", "content": _content(m.get("content"))}
+            rc = _reasoning(m) if keep_reasoning else None
+            if rc is not None:
+                d["reasoning_content"] = rc
             tcs = []
             for tc in m.get("tool_calls") or []:
                 fn = tc.get("function") or {}
@@ -94,11 +117,15 @@ def est_tokens(game: dict, tools: list) -> float:
 
 # ---------------------------------------------------------------- selection
 
-def collect(run_dirs: Iterable, heldout_style: Optional[str]):
+def collect(run_dirs: Iterable, heldout_style: Optional[str], keep_reasoning: bool = False):
     """Games passing every rule: list of dicts {id, teacher, seed, style, no_deal, score, messages}.
     Also returns the drop counts (each game counted once, by the first rule it fails, in the order
-    of DROP_RULES) and the number of held-out-style games seen before any rule."""
+    of DROP_RULES) and the number of held-out-style games seen before any rule. With keep_reasoning
+    the messages carry reasoning_content and a game whose reasoning holds a template control string
+    is dropped and counted under `reasoning_has_special_tokens` (a key present only in that mode)."""
     drops = {k: 0 for k in DROP_RULES}
+    if keep_reasoning:
+        drops[REASONING_DROP_RULE] = 0
     games = []
     heldout_seen = 0
     for rd in run_dirs:
@@ -119,12 +146,15 @@ def collect(run_dirs: Iterable, heldout_style: Optional[str]):
                 drops["no_score"] += 1
             else:
                 try:
-                    msgs = clean_messages(r["messages"])
+                    msgs = clean_messages(r["messages"], keep_reasoning=keep_reasoning)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     drops["bad_tool_arguments"] += 1
                     continue
                 if heldout_style is not None and style == heldout_style:
                     drops["heldout_style"] += 1
+                    continue
+                if keep_reasoning and has_special_tokens(msgs):
+                    drops[REASONING_DROP_RULE] += 1
                     continue
                 games.append({"id": f"{teacher}:{r['seed']}", "teacher": teacher, "seed": r["seed"],
                               "style": style, "no_deal": no_deal, "score": float(r["score"]),
