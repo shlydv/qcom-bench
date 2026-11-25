@@ -1,0 +1,44 @@
+[project]
+name = "supplier-negotiation"
+version = "0.1.0"
+description = "A supplier negotiation game for verifiers (v1): a model plays a retail category manager and negotiates one term sheet with a rule-based brand through tools."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["verifiers>=0.4.1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/supplier_negotiation"]
+
+# The rules engine lives in the repo's src/one_deal and is NOT copied into hub/. A wheel built
+# from a checkout of the repo takes the modules this package imports straight from there.
+# (cli.py, runs.py and the shelf and season games are left out; tests/test_core_wheel.py checks
+# this list against what the package really imports.) Building from a copy of hub/ alone fails.
+[tool.hatch.build.targets.wheel.force-include]
+"../../src/one_deal/__init__.py" = "one_deal/__init__.py"
+"../../src/one_deal/agent.py" = "one_deal/agent.py"
+"../../src/one_deal/baselines.py" = "one_deal/baselines.py"
+"../../src/one_deal/brand.py" = "one_deal/brand.py"
+"../../src/one_deal/economics.py" = "one_deal/economics.py"
+"../../src/one_deal/env.py" = "one_deal/env.py"
+"../../src/one_deal/messages.py" = "one_deal/messages.py"
+"../../src/one_deal/scenario.py" = "one_deal/scenario.py"
+"../../src/one_deal/tools.py" = "one_deal/tools.py"
+"../../src/one_deal/styles/__init__.py" = "one_deal/styles/__init__.py"
+"../../src/one_deal/styles/baselines.py" = "one_deal/styles/baselines.py"
+"../../src/one_deal/styles/brand.py" = "one_deal/styles/brand.py"
+"../../src/one_deal/styles/env.py" = "one_deal/styles/env.py"
+"../../src/one_deal/styles/oracle.py" = "one_deal/styles/oracle.py"
+"../../src/one_deal/styles/players.py" = "one_deal/styles/players.py"
+"../../src/one_deal/styles/rules.py" = "one_deal/styles/rules.py"
+"../../src/one_deal/styles/scenario.py" = "one_deal/styles/scenario.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# src: this package; ../../src: the repo's rules engine (see force-include above)
+pythonpath = ["src", "../../src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
