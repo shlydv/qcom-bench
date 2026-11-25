@@ -1,0 +1,248 @@
+{
+  "generated_from": {
+    "one_deal/base_nothink": "kaggle/results/one-deal-train-eval-v3/runs/one-deal/base-nothink",
+    "one_deal/base_think": "kaggle/results/one-deal-train-eval-v3/runs/one-deal/base-think",
+    "one_deal/s0": "kaggle/results/one-deal-selfplay-v1/runs/one-deal/s0",
+    "one_deal/nodeal": "kaggle/results/one-deal-think-v1/runs/one-deal/nodeal",
+    "one_deal/haiku": "runs/claude-haiku-5-5",
+    "styles/s0": "kaggle/results/one-deal-selfplay-v1/runs/styles/s0",
+    "styles/nodeal": "kaggle/results/one-deal-think-v1/runs/styles/nodeal",
+    "styles/think": "kaggle/results/one-deal-think-v1/runs/styles/think",
+    "teacher": "runs/train-styles-inkling"
+  },
+  "one_deal": {
+    "base_nothink": {
+      "n": 100,
+      "mean": -0.4415,
+      "se": 0.0474,
+      "deal": {
+        "n": 78,
+        "mean": -0.284,
+        "se": 0.0473
+      },
+      "no_deal": {
+        "n": 22,
+        "mean": -1.0,
+        "se": 0.0
+      }
+    },
+    "base_think": {
+      "n": 99,
+      "mean": -0.0035,
+      "se": 0.0507,
+      "deal": {
+        "n": 77,
+        "mean": 0.0085,
+        "se": 0.0323
+      },
+      "no_deal": {
+        "n": 22,
+        "mean": -0.0455,
+        "se": 0.1979
+      }
+    },
+    "s0": {
+      "n": 100,
+      "mean": 0.222,
+      "se": 0.0574,
+      "deal": {
+        "n": 78,
+        "mean": 0.3716,
+        "se": 0.0326
+      },
+      "no_deal": {
+        "n": 22,
+        "mean": -0.3085,
+        "se": 0.1956
+      }
+    },
+    "nodeal": {
+      "n": 100,
+      "mean": 0.4302,
+      "se": 0.0386,
+      "deal": {
+        "n": 78,
+        "mean": 0.3977,
+        "se": 0.0289
+      },
+      "no_deal": {
+        "n": 22,
+        "mean": 0.5455,
+        "se": 0.1398
+      }
+    },
+    "haiku": {
+      "n": 100,
+      "mean": 0.3923,
+      "se": 0.0357,
+      "deal": {
+        "n": 78,
+        "mean": 0.2209,
+        "se": 0.0195
+      },
+      "no_deal": {
+        "n": 22,
+        "mean": 1.0,
+        "se": 0.0
+      }
+    }
+  },
+  "one_deal_gaps": {
+    "nodeal_minus_s0": {
+      "n": 100,
+      "mean": 0.2082,
+      "se": 0.0589
+    },
+    "nodeal_minus_haiku": {
+      "n": 100,
+      "mean": 0.0379,
+      "se": 0.0458
+    }
+  },
+  "styles": {
+    "s0": {
+      "n": 300,
+      "mean": 0.2275,
+      "se": 0.0327,
+      "deal": {
+        "n": 246,
+        "mean": 0.3931,
+        "se": 0.0197
+      },
+      "no_deal": {
+        "n": 54,
+        "mean": -0.5272,
+        "se": 0.1098
+      },
+      "heldout": {
+        "n": 56,
+        "mean": 0.2007,
+        "se": 0.0877
+      },
+      "trained_styles": {
+        "n": 244,
+        "mean": 0.2336,
+        "se": 0.0348
+      }
+    },
+    "nodeal": {
+      "n": 300,
+      "mean": 0.4117,
+      "se": 0.0258,
+      "deal": {
+        "n": 246,
+        "mean": 0.4343,
+        "se": 0.0177
+      },
+      "no_deal": {
+        "n": 54,
+        "mean": 0.3083,
+        "se": 0.1171
+      },
+      "heldout": {
+        "n": 56,
+        "mean": 0.4623,
+        "se": 0.073
+      },
+      "trained_styles": {
+        "n": 244,
+        "mean": 0.4,
+        "se": 0.0268
+      }
+    },
+    "think": {
+      "n": 300,
+      "mean": 0.3314,
+      "se": 0.0269,
+      "deal": {
+        "n": 246,
+        "mean": 0.4001,
+        "se": 0.0207
+      },
+      "no_deal": {
+        "n": 54,
+        "mean": 0.0185,
+        "se": 0.1064
+      },
+      "heldout": {
+        "n": 56,
+        "mean": 0.2362,
+        "se": 0.0766
+      },
+      "trained_styles": {
+        "n": 244,
+        "mean": 0.3533,
+        "se": 0.0279
+      }
+    }
+  },
+  "styles_gaps": {
+    "nodeal_minus_s0": {
+      "all": {
+        "n": 300,
+        "mean": 0.1842,
+        "se": 0.0339
+      },
+      "deal": {
+        "n": 246,
+        "mean": 0.0412,
+        "se": 0.0179
+      },
+      "no_deal": {
+        "n": 54,
+        "mean": 0.8354,
+        "se": 0.1386
+      },
+      "heldout": {
+        "n": 56,
+        "mean": 0.2616,
+        "se": 0.0769
+      }
+    },
+    "think_minus_s0": {
+      "all": {
+        "n": 300,
+        "mean": 0.104,
+        "se": 0.0336
+      },
+      "deal": {
+        "n": 246,
+        "mean": 0.007,
+        "se": 0.0218
+      },
+      "no_deal": {
+        "n": 54,
+        "mean": 0.5457,
+        "se": 0.1436
+      },
+      "heldout": {
+        "n": 56,
+        "mean": 0.0355,
+        "se": 0.0739
+      }
+    }
+  },
+  "endings_no_deal": {
+    "s0": {
+      "n": 54,
+      "signed": 40,
+      "walked": 0,
+      "ran_out": 11,
+      "limit": 3
+    },
+    "nodeal": {
+      "n": 54,
+      "signed": 15,
+      "walked": 10,
+      "ran_out": 21,
+      "limit": 8
+    },
+    "teacher": {
+      "n": 218,
+      "signed": 10,
+      "walked": 95,
+      "ran_out": 113,
+      "limit": 0
+    }
+  }
+}

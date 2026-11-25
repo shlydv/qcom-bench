@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teaching a small model to walk away — Sahil Yadav</title>
+<meta name="description" content="A supplier-negotiation environment for language models, and a training run where its score breakdown showed what a 1.7B model had not learned.">
+<link rel="stylesheet" href="style.css">
+<style>
+.date { color: #555; margin: 0 0 1.2em; }
+figure { margin: 1.5em 0; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid #ccc; }
+figcaption { font-size: 0.9em; color: #555; margin-top: 0.35em; }
+table { border-collapse: collapse; width: 100%; margin: 0 0 1.2em; }
+th, td { text-align: left; padding: 0.3em 0.9em 0.3em 0; border-bottom: 1px solid #ccc; vertical-align: top; }
+th.num, td.num { text-align: right; white-space: nowrap; padding-right: 0; padding-left: 0.9em; }
+</style>
+</head>
+<body>
+
+<header>
+<h1 class="site-name"><a href="index.html">Sahil Yadav</a></h1>
+<nav>
+<a href="index.html">About</a>
+<a href="work.html">Work</a>
+<a href="research.html">Research</a>
+<a href="projects.html">Projects</a>
+<a href="papers.html">Papers</a>
+<a href="resume.pdf">CV</a>
+</nav>
+</header>
+<hr>
+
+<h2>Teaching a small model to walk away</h2>
+<p class="date">25 November 2026</p>
+
+<p>
+I built a negotiation environment for language models and used it to train a 1.7B open
+model. The first training run taught the model to haggle. The environment's score
+breakdown then showed what it had not learned: when no deal was worth signing, it signed
+one anyway, three times out of four. About a hundred more example games of that one case
+fixed most of it. On 100 scenarios from a variant the model never trained on, its score
+went from 0.22 to 0.43, level with Claude Haiku 5.5 on the same scenarios.
+</p>
+
+<h3>The environment</h3>
+<p>
+The model plays a category manager at an online grocer. It has six messages to agree
+terms with a brand for listing one product: a wholesale price, a listing fee and a
+revenue share. It works through tools: a demand forecast, a profit calculator, questions
+to the brand, and propose, accept and walk away.
+</p>
+<p>
+The brand is a rule engine with hidden numbers: its cost, its limits, and the point where
+it would rather walk. It reacts to the terms on the table, never to the wording. In the
+harder variant the brand also follows one of five negotiating styles, and the model is
+not told which.
+</p>
+<p>
+The score is computed, not judged. It is the retailer's gain over its fallback, divided
+by the best gain the brand would ever have accepted. So 1 is the best deal available,
+0 is no better than walking away, and below 0 is a deal worse than the fallback. In about
+one scenario in six no deal is worth signing, and the right move is to sign nothing.
+</p>
+<p>
+These two negotiation variants are half of QCom-Bench, a small family of environments
+about running a grocery category. The other two are shelf assortment and a 12-week season.
+</p>
+
+<h3>The first run</h3>
+<p>
+The student is Qwen3-1.7B with a LoRA adapter. It learned from 453 games played by a
+stronger model, Inkling 2 Mini, against four of the five brand styles. The fifth style
+was held out. Untrained, the student scored &minus;0.44 on the 100 test scenarios, and
+about 0 with its thinking turned on. After training it scored 0.22.
+</p>
+
+<h3>What the score showed</h3>
+<p>
+Splitting the score by kind of scenario showed where the gap was. Where a deal existed,
+the student was close to its teacher: 0.39 against 0.44, on different scenarios. Where no
+deal was worth signing, it signed a losing one in 74% of games and never walked away.
+The teacher does that in about 5% of such games. The profit calculator returns the gain
+against the fallback on every call, so the number was in front of the model. It had not
+learned to act on it.
+</p>
+
+<h3>The fix</h3>
+<p>
+The first training set had 67 games of that kind. I added the 101 others the teacher had
+played and trained again from the base model, with the same settings.
+</p>
+
+<table>
+<tr><th></th><th class="num">Before</th><th class="num">After</th><th class="num">Gap, same scenarios</th></tr>
+<tr><td>300 scenarios, five styles</td><td class="num">0.23</td><td class="num">0.41</td><td class="num">+0.18 &plusmn; 0.03</td></tr>
+<tr><td>of those, the held-out style (56)</td><td class="num">0.20</td><td class="num">0.46</td><td class="num">+0.26 &plusmn; 0.08</td></tr>
+<tr><td>100 scenarios, plain variant, never trained on</td><td class="num">0.22</td><td class="num">0.43</td><td class="num">+0.21 &plusmn; 0.06</td></tr>
+<tr><td>Losing deal signed when none was worth it (54)</td><td class="num">74%</td><td class="num">28%</td><td class="num"></td></tr>
+</table>
+
+<figure>
+<a href="walk-away-score.png"><img src="walk-away-score.png" alt="Bar chart of mean score on 100 negotiation scenarios: untrained model minus 0.44, with thinking 0.00, trained on 453 teacher games 0.22, with 101 more walk-away games 0.43, Claude Haiku 5.5 0.39."></a>
+</figure>
+
+<figure>
+<a href="walk-away-endings.png"><img src="walk-away-endings.png" alt="Stacked bars of how games ended when no deal was worth signing: the first model signed a losing deal in 74 percent of games, the second in 28 percent, the teacher in about 5 percent."></a>
+</figure>
+
+<p>
+Against Haiku 5.5 the two are level overall, 0.43 and 0.39, with a gap of 0.04 &plusmn; 0.05.
+They get there differently. The student gets better terms when a deal exists (0.40
+against 0.22). Haiku never signs when no deal is worth it (1.00 against 0.55).
+</p>
+
+<h3>What did not work</h3>
+<p>
+Choosing training games by score did nothing, twice. Training on the teacher's top 40% of
+games instead of a random 40% gave +0.02 &plusmn; 0.03. Letting the student play each
+scenario four times and training on its best game instead of a random one gave
+&minus;0.06 &plusmn; 0.03. The useful signal was not which games scored well. It was which
+kind of game was missing.
+</p>
+<p>
+Keeping the teacher's written reasoning on the deciding turns, instead of adding games,
+also helped, but less (+0.10 &plusmn; 0.03), and the model used twice the tokens.
+</p>
+
+<h3>What this does not show</h3>
+<ul>
+<li>Each model was trained once. The &plusmn; figures are one standard error over test
+scenarios, not over training runs.</li>
+<li>This is imitation of a teacher's games. The score found the gap; it was not the
+training reward. Training with the score as the reward is the next experiment.</li>
+<li>The second model still signs a losing deal in 28% of those games, and in another 15%
+it uses up its tool-call limit without finishing.</li>
+<li>All scores come from the environment's own runner. The two negotiation variants are
+also packaged for the verifiers library; I have not yet compared scores between the two
+runners.</li>
+</ul>
+
+<h3>Cost</h3>
+<p>
+The teacher's games cost $6.68 in API calls. Training and testing ran on free Kaggle T4
+GPUs, about six hours a run.
+</p>
+
+<p class="note">
+The environment code is private for now. If you want to run a model on it or read the
+game logs, my contact details are on the <a href="index.html">front page</a>.
+</p>
+
+</body>
+</html>

@@ -1,0 +1,32 @@
+body {
+  font-family: "Times New Roman", Times, serif;
+  font-size: 18px;
+  line-height: 1.5;
+  color: #000;
+  background: #fff;
+  max-width: 42em;
+  margin: 2.5em auto;
+  padding: 0 1.25em;
+}
+h1.site-name { font-size: 1.6em; margin: 0 0 0.25em; }
+h1.site-name a { color: #000; text-decoration: none; }
+h1.site-name a:hover { text-decoration: underline; }
+nav a { color: #000; text-decoration: none; margin-right: 1.1em; }
+nav a:hover { text-decoration: underline; }
+nav .here { font-weight: bold; margin-right: 1.1em; }
+hr { border: 0; border-top: 1px solid #ccc; margin: 0.9em 0 1.5em; }
+h2 { font-size: 1.25em; margin: 1.6em 0 0.4em; }
+h2:first-of-type { margin-top: 0.6em; }
+h3 { font-size: 1.06em; margin: 1.3em 0 0.25em; }
+p { margin: 0 0 1em; }
+ul { margin: 0 0 1em; padding-left: 1.5em; }
+li { margin-bottom: 0.5em; }
+.affil { margin: 0 0 0.4em; }
+.contact { margin: 0 0 1.4em; }
+.note { color: #555; }
+img.photo { float: right; width: 160px; margin: 0.2em 0 1em 1.6em; border: 1px solid #ccc; }
+@media (max-width: 480px) {
+  body { margin: 1.5em auto; font-size: 17px; }
+  img.photo { float: none; display: block; margin: 0 0 1em; }
+  nav a, nav .here { display: inline-block; margin-bottom: 0.2em; }
+}
