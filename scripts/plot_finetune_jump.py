@@ -22,7 +22,7 @@ import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 from matplotlib.transforms import offset_copy
 
-from plot_scatter import AXIS, BG, FONT, GRID, INK, INK_2, MUTED, X_TICKS, Y_TICKS, money, score_text
+from plot_scatter import AXIS, BG, FONT, GRID, INK, MUTED, X_TICKS, Y_TICKS, money, score_text
 
 ROOT = Path(__file__).resolve().parent.parent
 MOVED = "Qwen3-1.7B"
@@ -30,9 +30,9 @@ SIZE_PX = (1600, 1200)
 X_LIM = (0.13, 42)                  # wider on the left than the posted chart: room for labels there
 Y_LIM = (-0.07, 0.62)
 LABEL_LEFT = {"Claude Haiku 5.5"}   # labels moved to the left of their dot, clear of the arrow
-GREY_DOT = "#cdcdcd"
-GREY_NAME = "#9a9a9a"
-GREY_SCORE = "#b7b7b7"
+GREY_DOT = "#a6a6a6"
+GREY_NAME = "#666666"
+GREY_SCORE = "#8a8a8a"
 HALO = [pe.withStroke(linewidth=3, foreground=BG)]
 
 
@@ -66,9 +66,9 @@ def draw(d: dict, out: Path, dpi: int = 200) -> None:
     ax.axhline(0, color=AXIS, linewidth=0.9, zorder=1)
     for side in ("top", "right", "left", "bottom"):
         ax.spines[side].set_visible(False)
-    ax.tick_params(axis="both", length=0, labelsize=8, labelcolor=MUTED, pad=5)
-    ax.set_xlabel(posted["x_label"], fontsize=8.5, color=INK_2, labelpad=7)
-    ax.set_ylabel(posted["y_label"], fontsize=8.5, color=INK_2, labelpad=7)
+    ax.tick_params(axis="both", length=0, labelsize=8, labelcolor=INK, pad=5)
+    ax.set_xlabel(posted["x_label"], fontsize=8.5, color=INK, labelpad=7)
+    ax.set_ylabel(posted["y_label"], fontsize=8.5, color=INK, labelpad=7)
 
     # every other model, grey, where the posted chart had it
     for p in posted["points"]:
