@@ -98,10 +98,13 @@ side on one model:
   reaches the tool server, so it is not counted in `tool_calls` / `tool_errors` and does not use
   the cap (the repo's runner counts every call). Set `--env.agent.max-turns` as a backstop.
 
-## Not checked yet
+## Status
 
-- A rollout with a real model (`vf-run`). Only the tool-server side was exercised, with a stand-in
-  for the harness's state server.
-- Running the tool server in a container or a remote sandbox, and publishing. Both build from this
-  directory alone, which does not contain `one_deal`; a release needs a self-contained copy of the
-  package with the rules engine inside it.
+- Real model: one `vf-run` of 4 games (`one-deal` seeds 0 to 3, Inkling 2 Mini through an
+  OpenAI-compatible endpoint, 26 Nov 2026) finished 4 of 4 with no tool errors and the reward,
+  metrics and recorded calls filled in. Four games say the plumbing works; they do not compare
+  the two runners' scores.
+- Publishing: `scripts/make_hub_release.py --out DIR` writes a self-contained copy (this package
+  plus the `one_deal` files it needs, with a hash manifest). Its own tests and `vf-validate` on
+  200 seeds per variant pass from that copy alone.
+- Not checked: running the tool server in a container or a remote sandbox.

@@ -95,3 +95,10 @@ side on one model:
 - A call with invalid JSON arguments or an unknown tool name is answered by the harness and never
   reaches the tool server, so it is not counted in `tool_calls` / `tool_errors` and does not use
   the cap (`run_episode` counts every call). Set `--env.agent.max-turns` as a backstop.
+
+## Status
+
+- `vf-validate` passes gold and noop on 200 seeds of each variant (subprocess runtime).
+- A `vf-run` of 4 games with a real model (Inkling 2 Mini, `one-deal` seeds 0 to 3) finished
+  4 of 4 with no tool errors.
+- Not checked: running the tool server in a container or a remote sandbox.
