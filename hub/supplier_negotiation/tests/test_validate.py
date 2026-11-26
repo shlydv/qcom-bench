@@ -8,14 +8,18 @@ from pathlib import Path
 
 import pytest
 
+import one_deal
+import supplier_negotiation
 import supplier_negotiation.gold as gold
 from supplier_negotiation.state import NegotiationState, replay
 
 from conftest import make_task, make_trace, score_state
 
 BIN = Path(sys.executable).parent
-SRC = os.pathsep.join([str(Path(__file__).resolve().parents[1] / "src"),
-                       str(Path(__file__).resolve().parents[3] / "src")])
+# The folders that hold the two packages as imported here, so the CLI test works from a checkout
+# of the repo (hub/supplier_negotiation/src and src) and from a self-contained release (one folder).
+SRC = os.pathsep.join(dict.fromkeys(
+    str(Path(m.__file__).resolve().parents[1]) for m in (supplier_negotiation, one_deal)))
 
 
 @pytest.mark.parametrize("variant", ["one-deal", "styles"])
