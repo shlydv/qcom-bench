@@ -1773,3 +1773,55 @@ oracle           1.000   1.000  85.2%    0.0%    0.0%   0.0%     1.000   1.000  
 - A verifiers adapter (environment + rubric wrapper) for RL training and evaluation.
 - A language model wording the brand's replies (keeping the rule engine as the decision maker).
 - A multi-deal category: several brands competing for limited shelf space.
+
+---
+
+## QCom-Bench v2: 4-Pillar Quick-Commerce & Continual World-Model Suite
+
+QCom-Bench v2 extends the original negotiation benchmarks (`one-deal`, `styles`, `shelf`, `season`) into a complete **4-pillar quick-commerce operational suite** — still 100% Python stdlib-only (`dependencies = []` in `pyproject.toml`):
+
+1. **Negotiation (`styles`):** 6-message negotiation under hidden brand styles (`schedule`, `reciprocator`, `deadline`, `anchored`, `impatient`).
+2. **Assortment & Renewals (`season`):** 6-period assortment, renewals, brand goodwill, MNL cannibalization, and ordering.
+3. **Demand & Dynamic Pricing (`demand`):** 4-way null-search telemetry (`fulfilled`, `oos`, `price_bounce`, `assortment_gap`), promo fatigue, cohort retention, viral-blip vs rising-hit onboarding, and dynamic pricing.
+4. **Dark-Store Warehouse & FEFO (`warehouse`):** Dual-zone (ambient/cold) cubic capacity with quadratic congestion, perishable FEFO lot aging/spoilage, lead times, lateral transfers, clearance markdowns, weather forecast bias, and SLA spillover.
+
+It also adds:
+- **Compressive Symbolic World-Model (`src/one_deal/world_model/`):** Strictly public-observation agents combining a typed `BeliefStore`, `SurpriseLedger` (`max_events=40`), `InvariantGuard`, and Bayesian changepoint forgetting.
+- **Continual Microworld Harness (`src/one_deal/continual/`):** 5-episode persistent and drifting (Ep 3 regime shock) evaluation comparing `stateless`, `expansive_memory` (raw JSON logs), and `symbolic_world_model` (+ optional shadow-mode pre-calibration).
+- **6-Variant Verifiers v1 Package (`hub/qcom_bench/`):** Covers `one-deal`, `styles`, `shelf`, `season`, `demand`, and `warehouse` (all passing `vf-validate` with `valid_rate = 1.0`, while keeping `hub/supplier_negotiation/` untouched).
+- **Interactive Editorial Report:** Open [`docs/qcom-bench-v2/index.html`](docs/qcom-bench-v2/index.html) (standalone, zero-CDN, generated from [`docs/qcom-bench-v2/benchmark_data.json`](docs/qcom-bench-v2/benchmark_data.json)).
+
+### Held-Out Benchmark Results (seeds `10000+`)
+
+| Pillar | n | Best Public Heuristic | Score ± SE | Symbolic World Model | Score ± SE | Δ vs Heuristic | Anti-Gaming |
+|---|---:|---|---:|---|---:|---:|:---:|
+| `styles` | 200 | `style_reader` | +0.7001 ± 0.0205 | `symbolic_world_model` | **+0.7190 ± 0.0197** | +0.0189 | — |
+| `season` | 100 | `squeezer` | +0.4958 ± 0.0129 | `symbolic_world_model` | **+0.6136 ± 0.0123** | +0.1178 | PASS |
+| `demand` | 150 | `cohort_builder` | +0.3714 ± 0.0084 | `symbolic_world_model` | **+0.5020 ± 0.0154** | +0.1306 | PASS |
+| `warehouse` | 150 | `sla_guardian` | +0.5505 ± 0.0147 | `symbolic_world_model` | **+0.6393 ± 0.0178** | +0.0888 | PASS |
+| **Composite (equal weight)** | — | — | **+0.5294** | — | **+0.6185** | **+0.0890** | **3 / 3 PASS** |
+
+### Continual Learning & Memory Compression (5 Episodes, Ep 3 Regime Shock)
+
+| Suite | Worlds | Compression vs Raw JSON | Stateless Ep 4–5 | Expansive Ep 4–5 | World Model Ep 4–5 |
+|---|---:|---:|---:|---:|---:|
+| `warehouse_stationary` | 40 | 12.66× | +0.6588 | +0.6534 | **+0.6618** |
+| `warehouse_drifting` | 40 | 12.66× | +0.6550 | +0.5336 | **+0.6502** |
+| `demand_stationary` | 40 | 14.04× | +0.4701 | +0.6201 | **+0.6322** |
+| `demand_drifting` | 40 | 14.04× | +0.4427 | +0.5147 | **+0.5348** |
+| `season_drifting` | 12 | 29.15× | +0.5959 | +0.5923 | **+0.6083** |
+
+### CLI & Validation
+
+```bash
+# Run full held-out QCom-Bench v2 suite evaluation
+PYTHONPATH=src .venv/bin/python -m one_deal.cli suite-eval --out docs/qcom-bench-v2/benchmark_data.json --seed 10000 --workers 4
+
+# Rebuild standalone editorial HTML report
+PYTHONPATH=src .venv/bin/python scripts/build_v2_report.py
+
+# Validate all 6 variants in hub/qcom_bench (with verifiers v1)
+for v in one-deal styles shelf season demand warehouse; do
+  /path/to/one-deal-hub/.venv/bin/vf-validate qcom_bench --taskset.variant "$v" -n 3 --runtime.type subprocess -c 2
+done
+```

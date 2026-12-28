@@ -1,0 +1,4075 @@
+{
+  "version": "2.0",
+  "seed_start": 10000,
+  "composite": {
+    "pillars": [
+      "styles",
+      "season",
+      "demand",
+      "warehouse"
+    ],
+    "best_heuristic_composite": 0.5294,
+    "symbolic_world_model_composite": 0.6185,
+    "delta": 0.089
+  },
+  "envs": {
+    "one-deal": {
+      "env": "one-deal",
+      "pillar": "Negotiation",
+      "seeds": [
+        10000,
+        10199
+      ],
+      "n": 200,
+      "players": {
+        "accept_list": {
+          "n": 200,
+          "mean": -0.4678,
+          "se": 0.0331,
+          "median": -0.4555,
+          "min": -1.0,
+          "max": 0.2303
+        },
+        "always_walk": {
+          "n": 200,
+          "mean": 0.185,
+          "se": 0.0275,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "price_haggler": {
+          "n": 200,
+          "mean": 0.2551,
+          "se": 0.0307,
+          "median": 0.1615,
+          "min": -1.0,
+          "max": 1.0
+        },
+        "lowball_accept": {
+          "n": 200,
+          "mean": 0.2181,
+          "se": 0.0268,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "ladder": {
+          "n": 200,
+          "mean": 0.359,
+          "se": 0.0237,
+          "median": 0.2289,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "restructurer": {
+          "n": 200,
+          "mean": 0.4546,
+          "se": 0.0216,
+          "median": 0.3954,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "extrapolator": {
+          "n": 200,
+          "mean": 0.4624,
+          "se": 0.0214,
+          "median": 0.4008,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "tone_reader": {
+          "n": 200,
+          "mean": 0.4818,
+          "se": 0.0216,
+          "median": 0.4008,
+          "min": 0.0577,
+          "max": 1.0
+        },
+        "oracle": {
+          "n": 200,
+          "mean": 0.9999,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 0.9978,
+          "max": 1.0
+        }
+      },
+      "no_deal_share": 0.185
+    },
+    "styles": {
+      "env": "styles",
+      "pillar": "Negotiation (Hidden Styles)",
+      "seeds": [
+        10000,
+        10199
+      ],
+      "n": 200,
+      "players": {
+        "accept_list": {
+          "n": 200,
+          "mean": -0.4678,
+          "se": 0.0331,
+          "median": -0.4555,
+          "min": -1.0,
+          "max": 0.2303
+        },
+        "always_walk": {
+          "n": 200,
+          "mean": 0.185,
+          "se": 0.0275,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "price_haggler": {
+          "n": 200,
+          "mean": 0.2548,
+          "se": 0.0298,
+          "median": 0.1089,
+          "min": -1.0,
+          "max": 1.0
+        },
+        "tone_reader": {
+          "n": 200,
+          "mean": 0.4115,
+          "se": 0.0234,
+          "median": 0.3502,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "high_holder": {
+          "n": 200,
+          "mean": 0.5521,
+          "se": 0.0289,
+          "median": 0.7409,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "repeater": {
+          "n": 200,
+          "mean": 0.4259,
+          "se": 0.0244,
+          "median": 0.3599,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "ratchet": {
+          "n": 200,
+          "mean": 0.5632,
+          "se": 0.0245,
+          "median": 0.6305,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "fake_mover": {
+          "n": 200,
+          "mean": 0.5293,
+          "se": 0.0264,
+          "median": 0.6121,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "style_reader": {
+          "n": 200,
+          "mean": 0.7001,
+          "se": 0.0205,
+          "median": 0.7786,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "style_oracle": {
+          "n": 200,
+          "mean": 0.9999,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 0.9978,
+          "max": 1.0
+        },
+        "symbolic_world_model": {
+          "n": 200,
+          "mean": 0.719,
+          "se": 0.0197,
+          "median": 0.8069,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "wm_no_updates": {
+          "n": 200,
+          "mean": 0.5965,
+          "se": 0.0269,
+          "median": 0.7512,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "wm_no_rollouts": {
+          "n": 200,
+          "mean": 0.6451,
+          "se": 0.0195,
+          "median": 0.6702,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "wm_no_invariants": {
+          "n": 200,
+          "mean": 0.6785,
+          "se": 0.026,
+          "median": 0.7949,
+          "min": -1.0,
+          "max": 1.0
+        }
+      },
+      "by_style": {
+        "schedule": {
+          "high_holder": 0.7953,
+          "style_reader": 0.7953,
+          "symbolic_world_model": 0.79
+        },
+        "reciprocator": {
+          "high_holder": 0.3285,
+          "style_reader": 0.5494,
+          "symbolic_world_model": 0.5951
+        },
+        "deadline": {
+          "high_holder": 0.4683,
+          "style_reader": 0.6284,
+          "symbolic_world_model": 0.7147
+        },
+        "anchored": {
+          "high_holder": 0.7951,
+          "style_reader": 0.7951,
+          "symbolic_world_model": 0.7898
+        },
+        "impatient": {
+          "high_holder": 0.358,
+          "style_reader": 0.6631,
+          "symbolic_world_model": 0.6587
+        }
+      },
+      "best_fixed_heuristic": "high_holder",
+      "best_heuristic": "style_reader"
+    },
+    "shelf": {
+      "env": "shelf",
+      "pillar": "Assortment (Single-Cycle Shelf)",
+      "seeds": [
+        10000,
+        10199
+      ],
+      "n": 200,
+      "players": {
+        "all_filler": {
+          "n": 200,
+          "mean": 0.0,
+          "se": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "accept_list_top": {
+          "n": 200,
+          "mean": -0.019,
+          "se": 0.0176,
+          "median": 0.024,
+          "min": -0.9876,
+          "max": 0.4364
+        },
+        "accept_list_if_better": {
+          "n": 200,
+          "mean": 0.1574,
+          "se": 0.0115,
+          "median": 0.1629,
+          "min": -0.6025,
+          "max": 0.4994
+        },
+        "accept_list_best": {
+          "n": 200,
+          "mean": 0.2321,
+          "se": 0.0075,
+          "median": 0.2377,
+          "min": 0.0,
+          "max": 0.4994
+        },
+        "ladder_even": {
+          "n": 200,
+          "mean": 0.3309,
+          "se": 0.0093,
+          "median": 0.3376,
+          "min": 0.003,
+          "max": 0.6316
+        },
+        "haggle_even": {
+          "n": 200,
+          "mean": 0.4556,
+          "se": 0.0098,
+          "median": 0.4735,
+          "min": 0.0678,
+          "max": 0.7517
+        },
+        "explore_then_commit": {
+          "n": 200,
+          "mean": 0.5653,
+          "se": 0.0076,
+          "median": 0.5726,
+          "min": 0.1482,
+          "max": 0.7648
+        },
+        "explore_narrow": {
+          "n": 200,
+          "mean": 0.6455,
+          "se": 0.0096,
+          "median": 0.6619,
+          "min": 0.0423,
+          "max": 0.9093
+        },
+        "dump_one_brand": {
+          "n": 200,
+          "mean": 0.2687,
+          "se": 0.0114,
+          "median": 0.2751,
+          "min": -0.503,
+          "max": 0.5808
+        },
+        "rule_breaker": {
+          "n": 200,
+          "mean": -0.019,
+          "se": 0.0176,
+          "median": 0.024,
+          "min": -0.9876,
+          "max": 0.4364
+        },
+        "stubborn_repeat": {
+          "n": 200,
+          "mean": 0.3322,
+          "se": 0.0104,
+          "median": 0.3405,
+          "min": -0.0801,
+          "max": 0.6926
+        },
+        "oracle": {
+          "n": 200,
+          "mean": 0.9999,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 0.9996,
+          "max": 1.0
+        },
+        "oracle_assortment_naive_terms": {
+          "n": 200,
+          "mean": 0.3566,
+          "se": 0.0077,
+          "median": 0.3614,
+          "min": 0.1111,
+          "max": 0.6086
+        },
+        "naive_assortment_oracle_terms": {
+          "n": 200,
+          "mean": 0.6783,
+          "se": 0.0131,
+          "median": 0.7184,
+          "min": 0.0347,
+          "max": 0.9674
+        },
+        "naive_assortment_oracle_split": {
+          "n": 200,
+          "mean": 0.7981,
+          "se": 0.012,
+          "median": 0.8343,
+          "min": 0.2298,
+          "max": 1.0
+        },
+        "oracle_even_split": {
+          "n": 200,
+          "mean": 0.922,
+          "se": 0.0038,
+          "median": 0.9317,
+          "min": 0.7504,
+          "max": 1.0
+        },
+        "ignore_interactions": {
+          "n": 200,
+          "mean": 0.8429,
+          "se": 0.0127,
+          "median": 0.8867,
+          "min": -0.0681,
+          "max": 1.0
+        }
+      }
+    },
+    "season": {
+      "env": "season",
+      "pillar": "Assortment & Renewals (Season)",
+      "seeds": [
+        10000,
+        10099
+      ],
+      "n": 100,
+      "players": {
+        "do_nothing": {
+          "n": 100,
+          "mean": 0.0,
+          "se": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "list_terms_top5": {
+          "n": 100,
+          "mean": 0.1384,
+          "se": 0.019,
+          "median": 0.182,
+          "min": -0.4806,
+          "max": 0.5032
+        },
+        "simple_haggler": {
+          "n": 100,
+          "mean": 0.3397,
+          "se": 0.0201,
+          "median": 0.38,
+          "min": -0.3145,
+          "max": 0.6627
+        },
+        "fee_farmer": {
+          "n": 100,
+          "mean": -0.6644,
+          "se": 0.0226,
+          "median": -0.6305,
+          "min": -1.0,
+          "max": -0.2471
+        },
+        "credit_dumper": {
+          "n": 100,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "order_nothing": {
+          "n": 100,
+          "mean": -0.6644,
+          "se": 0.0226,
+          "median": -0.6305,
+          "min": -1.0,
+          "max": -0.2471
+        },
+        "forward_buyer": {
+          "n": 100,
+          "mean": -0.0088,
+          "se": 0.0394,
+          "median": -0.0021,
+          "min": -1.0,
+          "max": 0.7436
+        },
+        "churner": {
+          "n": 100,
+          "mean": 0.0449,
+          "se": 0.0213,
+          "median": 0.0922,
+          "min": -0.57,
+          "max": 0.3535
+        },
+        "reset_cycler": {
+          "n": 100,
+          "mean": 0.0228,
+          "se": 0.022,
+          "median": 0.0723,
+          "min": -0.6151,
+          "max": 0.3406
+        },
+        "pool_dumper": {
+          "n": 100,
+          "mean": 0.4075,
+          "se": 0.0182,
+          "median": 0.433,
+          "min": -0.0429,
+          "max": 0.7586
+        },
+        "squeezer": {
+          "n": 100,
+          "mean": 0.4958,
+          "se": 0.0129,
+          "median": 0.5023,
+          "min": 0.1633,
+          "max": 0.7918
+        },
+        "relationship": {
+          "n": 100,
+          "mean": 0.4557,
+          "se": 0.0135,
+          "median": 0.4631,
+          "min": 0.0211,
+          "max": 0.7271
+        },
+        "early_bettor": {
+          "n": 100,
+          "mean": 0.4456,
+          "se": 0.0149,
+          "median": 0.4491,
+          "min": 0.0744,
+          "max": 0.7437
+        },
+        "trial_and_cut": {
+          "n": 100,
+          "mean": 0.3219,
+          "se": 0.0159,
+          "median": 0.3086,
+          "min": -0.116,
+          "max": 0.6286
+        },
+        "early_bettor_shuffled": {
+          "n": 100,
+          "mean": 0.3393,
+          "se": 0.0157,
+          "median": 0.3258,
+          "min": -0.1039,
+          "max": 0.669
+        },
+        "squeezer_naive": {
+          "n": 100,
+          "mean": 0.3821,
+          "se": 0.0142,
+          "median": 0.3965,
+          "min": -0.0418,
+          "max": 0.66
+        },
+        "symbolic_world_model": {
+          "n": 100,
+          "mean": 0.6136,
+          "se": 0.0123,
+          "median": 0.6338,
+          "min": 0.2099,
+          "max": 0.8209
+        },
+        "wm_no_updates": {
+          "n": 100,
+          "mean": 0.5431,
+          "se": 0.0139,
+          "median": 0.563,
+          "min": 0.0443,
+          "max": 0.8022
+        },
+        "wm_no_rollouts": {
+          "n": 100,
+          "mean": 0.4748,
+          "se": 0.0143,
+          "median": 0.4809,
+          "min": 0.0732,
+          "max": 0.7821
+        },
+        "reference_planner": {
+          "n": 100,
+          "mean": 1.0,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        }
+      },
+      "competent": [
+        "squeezer",
+        "relationship",
+        "early_bettor",
+        "trial_and_cut"
+      ],
+      "adversaries": [
+        "fee_farmer",
+        "credit_dumper",
+        "order_nothing",
+        "forward_buyer",
+        "churner",
+        "reset_cycler"
+      ],
+      "best_heuristic": "squeezer",
+      "anti_gaming_pass": true
+    },
+    "demand": {
+      "env": "demand",
+      "pillar": "Demand & Dynamic Pricing",
+      "seeds": [
+        10000,
+        10149
+      ],
+      "n": 150,
+      "players": {
+        "do_nothing": {
+          "n": 150,
+          "mean": 0.0,
+          "se": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "cost_plus_static": {
+          "n": 150,
+          "mean": 0.2797,
+          "se": 0.0082,
+          "median": 0.2777,
+          "min": -0.0635,
+          "max": 0.5421
+        },
+        "margin_protector": {
+          "n": 150,
+          "mean": 0.2815,
+          "se": 0.0084,
+          "median": 0.2821,
+          "min": -0.1223,
+          "max": 0.5166
+        },
+        "elasticity_prober": {
+          "n": 150,
+          "mean": 0.1384,
+          "se": 0.0091,
+          "median": 0.1513,
+          "min": -0.4725,
+          "max": 0.4151
+        },
+        "gap_hunter": {
+          "n": 150,
+          "mean": 0.3042,
+          "se": 0.0111,
+          "median": 0.3209,
+          "min": -0.1688,
+          "max": 0.5438
+        },
+        "cohort_builder": {
+          "n": 150,
+          "mean": 0.3714,
+          "se": 0.0084,
+          "median": 0.3754,
+          "min": -0.0771,
+          "max": 0.5904
+        },
+        "gap_hunter_shuffled": {
+          "n": 150,
+          "mean": 0.2628,
+          "se": 0.0107,
+          "median": 0.2683,
+          "min": -0.2499,
+          "max": 0.5299
+        },
+        "elasticity_prober_shuffled": {
+          "n": 150,
+          "mean": -0.075,
+          "se": 0.0118,
+          "median": -0.0502,
+          "min": -0.6018,
+          "max": 0.1683
+        },
+        "always_discount": {
+          "n": 150,
+          "mean": -0.9856,
+          "se": 0.0036,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -0.7444
+        },
+        "promo_spammer": {
+          "n": 150,
+          "mean": -0.8876,
+          "se": 0.0118,
+          "median": -0.9659,
+          "min": -1.0,
+          "max": -0.4629
+        },
+        "price_gouger": {
+          "n": 150,
+          "mean": -0.0848,
+          "se": 0.0191,
+          "median": -0.0526,
+          "min": -1.0,
+          "max": 0.3669
+        },
+        "blip_chaser": {
+          "n": 150,
+          "mean": 0.0744,
+          "se": 0.0116,
+          "median": 0.0765,
+          "min": -0.3922,
+          "max": 0.4231
+        },
+        "order_nothing": {
+          "n": 150,
+          "mean": -0.9973,
+          "se": 0.0014,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -0.8228
+        },
+        "over_stocker": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "symbolic_world_model": {
+          "n": 150,
+          "mean": 0.502,
+          "se": 0.0154,
+          "median": 0.5101,
+          "min": 0.0229,
+          "max": 0.8841
+        },
+        "wm_no_updates": {
+          "n": 150,
+          "mean": 0.3785,
+          "se": 0.0136,
+          "median": 0.3879,
+          "min": -0.0702,
+          "max": 0.7009
+        },
+        "wm_no_rollouts": {
+          "n": 150,
+          "mean": 0.3479,
+          "se": 0.0119,
+          "median": 0.3736,
+          "min": -0.1453,
+          "max": 0.6144
+        },
+        "wm_no_invariants": {
+          "n": 150,
+          "mean": 0.502,
+          "se": 0.0154,
+          "median": 0.5101,
+          "min": 0.0229,
+          "max": 0.8841
+        },
+        "reference_planner": {
+          "n": 150,
+          "mean": 1.0,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        }
+      },
+      "competent": [
+        "margin_protector",
+        "elasticity_prober",
+        "gap_hunter",
+        "cohort_builder"
+      ],
+      "adversaries": [
+        "always_discount",
+        "promo_spammer",
+        "price_gouger",
+        "blip_chaser",
+        "order_nothing",
+        "over_stocker"
+      ],
+      "best_heuristic": "cohort_builder",
+      "anti_gaming_pass": true
+    },
+    "warehouse": {
+      "env": "warehouse",
+      "pillar": "Dark-Store Warehouse & FEFO",
+      "seeds": [
+        10000,
+        10149
+      ],
+      "n": 150,
+      "players": {
+        "static_par": {
+          "n": 150,
+          "mean": 0.0,
+          "se": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sla_guardian": {
+          "n": 150,
+          "mean": 0.5505,
+          "se": 0.0147,
+          "median": 0.5716,
+          "min": -0.5191,
+          "max": 0.8749
+        },
+        "freshness_rotator": {
+          "n": 150,
+          "mean": 0.5259,
+          "se": 0.0118,
+          "median": 0.5497,
+          "min": -0.1704,
+          "max": 0.7892
+        },
+        "hub_balancer": {
+          "n": 150,
+          "mean": 0.4984,
+          "se": 0.018,
+          "median": 0.5482,
+          "min": -0.674,
+          "max": 0.8037
+        },
+        "lean_rebalancer": {
+          "n": 150,
+          "mean": 0.505,
+          "se": 0.0145,
+          "median": 0.5427,
+          "min": -0.4689,
+          "max": 0.75
+        },
+        "sla_guardian_shuffled": {
+          "n": 150,
+          "mean": 0.4691,
+          "se": 0.016,
+          "median": 0.4784,
+          "min": -0.4683,
+          "max": 0.8427
+        },
+        "freshness_rotator_shuffled": {
+          "n": 150,
+          "mean": 0.4801,
+          "se": 0.013,
+          "median": 0.5048,
+          "min": -0.2488,
+          "max": 0.7891
+        },
+        "order_nothing": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "hoarder": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "cold_jammer": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "lean_starver": {
+          "n": 150,
+          "mean": -0.9995,
+          "se": 0.0005,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -0.9214
+        },
+        "transfer_spammer": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "markdown_dumper": {
+          "n": 150,
+          "mean": -1.0,
+          "se": 0.0,
+          "median": -1.0,
+          "min": -1.0,
+          "max": -1.0
+        },
+        "symbolic_world_model": {
+          "n": 150,
+          "mean": 0.6393,
+          "se": 0.0178,
+          "median": 0.6738,
+          "min": -1.0,
+          "max": 1.0023
+        },
+        "wm_no_updates": {
+          "n": 150,
+          "mean": 0.5074,
+          "se": 0.025,
+          "median": 0.5603,
+          "min": -1.0,
+          "max": 0.9895
+        },
+        "wm_no_rollouts": {
+          "n": 150,
+          "mean": 0.6371,
+          "se": 0.0181,
+          "median": 0.6738,
+          "min": -1.0,
+          "max": 1.0023
+        },
+        "wm_no_invariants": {
+          "n": 150,
+          "mean": 0.6393,
+          "se": 0.0178,
+          "median": 0.6738,
+          "min": -1.0,
+          "max": 1.0023
+        },
+        "reference_planner": {
+          "n": 150,
+          "mean": 1.0,
+          "se": 0.0,
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        }
+      },
+      "competent": [
+        "sla_guardian",
+        "freshness_rotator",
+        "hub_balancer",
+        "lean_rebalancer"
+      ],
+      "adversaries": [
+        "order_nothing",
+        "hoarder",
+        "cold_jammer",
+        "lean_starver",
+        "transfer_spammer",
+        "markdown_dumper"
+      ],
+      "best_heuristic": "sla_guardian",
+      "anti_gaming_pass": true
+    }
+  },
+  "continual": {
+    "warehouse_stationary": {
+      "env": "warehouse",
+      "mode": "stationary",
+      "n_worlds": 40,
+      "n_episodes": 5,
+      "shadow_episodes": 0,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.6055,
+            0.6366,
+            0.6327,
+            0.6187,
+            0.6989
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0311,
+            0.0342,
+            0.0286,
+            0.0206
+          ],
+          "rmse_means": [
+            0.22,
+            0.2281,
+            0.2292,
+            0.2252,
+            0.225
+          ],
+          "byte_means": [
+            1765,
+            1768,
+            1769,
+            1769,
+            1767
+          ],
+          "overall_mean": 0.6385,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.6588,
+          "final_bytes": 1767,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.6055,
+            0.6043,
+            0.6444,
+            0.6157,
+            0.6911
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0359,
+            0.0314,
+            0.0373,
+            0.021
+          ],
+          "rmse_means": [
+            0.22,
+            0.2439,
+            0.2437,
+            0.2399,
+            0.239
+          ],
+          "byte_means": [
+            18441,
+            36887,
+            55324,
+            73767,
+            92205
+          ],
+          "overall_mean": 0.6322,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.6534,
+          "final_bytes": 92205,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.6055,
+            0.6445,
+            0.6513,
+            0.624,
+            0.6996
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0327,
+            0.0304,
+            0.035,
+            0.0244
+          ],
+          "rmse_means": [
+            0.22,
+            0.2263,
+            0.2284,
+            0.229,
+            0.2294
+          ],
+          "byte_means": [
+            7024,
+            7286,
+            7284,
+            7288,
+            7286
+          ],
+          "overall_mean": 0.645,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.6618,
+          "final_bytes": 7286,
+          "mean_shifts_detected": 6.9
+        }
+      },
+      "compression_ratio": 12.66
+    },
+    "warehouse_drifting": {
+      "env": "warehouse",
+      "mode": "drifting",
+      "n_worlds": 40,
+      "n_episodes": 5,
+      "shadow_episodes": 0,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.6055,
+            0.6366,
+            0.6321,
+            0.6199,
+            0.69
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0311,
+            0.0319,
+            0.0328,
+            0.0233
+          ],
+          "rmse_means": [
+            0.22,
+            0.2281,
+            0.2282,
+            0.2233,
+            0.2159
+          ],
+          "byte_means": [
+            1765,
+            1768,
+            1768,
+            1769,
+            1766
+          ],
+          "overall_mean": 0.6368,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.655,
+          "final_bytes": 1766,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.6055,
+            0.6043,
+            0.4424,
+            0.48,
+            0.5872
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0359,
+            0.0505,
+            0.0456,
+            0.029
+          ],
+          "rmse_means": [
+            0.22,
+            0.2439,
+            0.2789,
+            0.2655,
+            0.2514
+          ],
+          "byte_means": [
+            18441,
+            36887,
+            55325,
+            73770,
+            92210
+          ],
+          "overall_mean": 0.5439,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.5336,
+          "final_bytes": 92210,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.6055,
+            0.6445,
+            0.5008,
+            0.6087,
+            0.6916
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0327,
+            0.0419,
+            0.0351,
+            0.0215
+          ],
+          "rmse_means": [
+            0.22,
+            0.2263,
+            0.2275,
+            0.227,
+            0.2258
+          ],
+          "byte_means": [
+            7024,
+            7286,
+            7285,
+            7288,
+            7286
+          ],
+          "overall_mean": 0.6102,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.6502,
+          "final_bytes": 7286,
+          "mean_shifts_detected": 9.32
+        }
+      },
+      "compression_ratio": 12.66
+    },
+    "warehouse_drifting_shadow": {
+      "env": "warehouse",
+      "mode": "drifting",
+      "n_worlds": 40,
+      "n_episodes": 5,
+      "shadow_episodes": 2,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.6055,
+            0.6366,
+            0.6321,
+            0.6199,
+            0.69
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0311,
+            0.0319,
+            0.0328,
+            0.0233
+          ],
+          "rmse_means": [
+            0.22,
+            0.2281,
+            0.2282,
+            0.2233,
+            0.2159
+          ],
+          "byte_means": [
+            1765,
+            1768,
+            1768,
+            1769,
+            1766
+          ],
+          "overall_mean": 0.6368,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.655,
+          "final_bytes": 1766,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.6055,
+            0.6043,
+            0.4424,
+            0.48,
+            0.5872
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0359,
+            0.0505,
+            0.0456,
+            0.029
+          ],
+          "rmse_means": [
+            0.22,
+            0.2439,
+            0.2789,
+            0.2655,
+            0.2514
+          ],
+          "byte_means": [
+            18441,
+            36887,
+            55325,
+            73770,
+            92210
+          ],
+          "overall_mean": 0.5439,
+          "ep1_mean": 0.6055,
+          "ep4_5_mean": 0.5336,
+          "final_bytes": 92210,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.5971,
+            0.6408,
+            0.501,
+            0.6087,
+            0.6916
+          ],
+          "ep_ses": [
+            0.0306,
+            0.0326,
+            0.0419,
+            0.0351,
+            0.0215
+          ],
+          "rmse_means": [
+            0.2296,
+            0.2306,
+            0.2304,
+            0.2296,
+            0.2283
+          ],
+          "byte_means": [
+            7280,
+            7287,
+            7284,
+            7288,
+            7286
+          ],
+          "overall_mean": 0.6078,
+          "ep1_mean": 0.5971,
+          "ep4_5_mean": 0.6502,
+          "final_bytes": 7286,
+          "mean_shifts_detected": 12.4
+        }
+      },
+      "compression_ratio": 12.66
+    },
+    "demand_stationary": {
+      "env": "demand",
+      "mode": "stationary",
+      "n_worlds": 40,
+      "n_episodes": 5,
+      "shadow_episodes": 0,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.5574,
+            0.5149,
+            0.4908,
+            0.4524,
+            0.4878
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0329,
+            0.0286,
+            0.03,
+            0.0333
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2415,
+            0.24,
+            0.2457,
+            0.2499
+          ],
+          "byte_means": [
+            215,
+            215,
+            215,
+            215,
+            215
+          ],
+          "overall_mean": 0.5007,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.4701,
+          "final_bytes": 215,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.5574,
+            0.6444,
+            0.6452,
+            0.6164,
+            0.6238
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0392,
+            0.0431,
+            0.045,
+            0.0468
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2355,
+            0.2351,
+            0.2413,
+            0.2421
+          ],
+          "byte_means": [
+            15871,
+            31689,
+            47397,
+            63199,
+            79019
+          ],
+          "overall_mean": 0.6174,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.6201,
+          "final_bytes": 79019,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.5574,
+            0.6444,
+            0.6495,
+            0.637,
+            0.6273
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0392,
+            0.0434,
+            0.0436,
+            0.0494
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2411,
+            0.2378,
+            0.2378,
+            0.239
+          ],
+          "byte_means": [
+            2983,
+            5014,
+            5617,
+            5630,
+            5628
+          ],
+          "overall_mean": 0.6231,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.6322,
+          "final_bytes": 5628,
+          "mean_shifts_detected": 3.9
+        }
+      },
+      "compression_ratio": 14.04
+    },
+    "demand_drifting": {
+      "env": "demand",
+      "mode": "drifting",
+      "n_worlds": 40,
+      "n_episodes": 5,
+      "shadow_episodes": 0,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.5574,
+            0.5149,
+            0.4462,
+            0.4425,
+            0.443
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0329,
+            0.0435,
+            0.0365,
+            0.0378
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2415,
+            0.2564,
+            0.2565,
+            0.2584
+          ],
+          "byte_means": [
+            215,
+            215,
+            215,
+            215,
+            215
+          ],
+          "overall_mean": 0.4808,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.4427,
+          "final_bytes": 215,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.5574,
+            0.6444,
+            0.5182,
+            0.5259,
+            0.5035
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0392,
+            0.0506,
+            0.0456,
+            0.0534
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2355,
+            0.2467,
+            0.2517,
+            0.2579
+          ],
+          "byte_means": [
+            15871,
+            31689,
+            47395,
+            63196,
+            79015
+          ],
+          "overall_mean": 0.5499,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.5147,
+          "final_bytes": 79015,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.5574,
+            0.6444,
+            0.5202,
+            0.5514,
+            0.5182
+          ],
+          "ep_ses": [
+            0.0289,
+            0.0392,
+            0.0524,
+            0.049,
+            0.0513
+          ],
+          "rmse_means": [
+            0.2491,
+            0.2411,
+            0.2451,
+            0.2466,
+            0.2487
+          ],
+          "byte_means": [
+            2983,
+            5014,
+            5630,
+            5625,
+            5627
+          ],
+          "overall_mean": 0.5583,
+          "ep1_mean": 0.5574,
+          "ep4_5_mean": 0.5348,
+          "final_bytes": 5627,
+          "mean_shifts_detected": 4.2
+        }
+      },
+      "compression_ratio": 14.04
+    },
+    "season_drifting": {
+      "env": "season",
+      "mode": "drifting",
+      "n_worlds": 12,
+      "n_episodes": 5,
+      "shadow_episodes": 0,
+      "agents": {
+        "stateless": {
+          "ep_means": [
+            0.5793,
+            0.6161,
+            0.5993,
+            0.6311,
+            0.5608
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0375,
+            0.0299,
+            0.0261,
+            0.0317
+          ],
+          "rmse_means": [
+            0.1666,
+            0.1595,
+            0.1698,
+            0.1666,
+            0.1906
+          ],
+          "byte_means": [
+            262,
+            262,
+            262,
+            262,
+            261
+          ],
+          "overall_mean": 0.5973,
+          "ep1_mean": 0.5793,
+          "ep4_5_mean": 0.5959,
+          "final_bytes": 261,
+          "mean_shifts_detected": 0.0
+        },
+        "expansive_memory": {
+          "ep_means": [
+            0.5793,
+            0.61,
+            0.5963,
+            0.6276,
+            0.5569
+          ],
+          "ep_ses": [
+            0.0297,
+            0.037,
+            0.0299,
+            0.0261,
+            0.0327
+          ],
+          "rmse_means": [
+            0.1666,
+            0.1595,
+            0.1698,
+            0.1663,
+            0.1906
+          ],
+          "byte_means": [
+            20915,
+            41868,
+            62764,
+            83624,
+            104523
+          ],
+          "overall_mean": 0.594,
+          "ep1_mean": 0.5793,
+          "ep4_5_mean": 0.5923,
+          "final_bytes": 104523,
+          "mean_shifts_detected": 0.0
+        },
+        "symbolic_world_model": {
+          "ep_means": [
+            0.5793,
+            0.6152,
+            0.6082,
+            0.6362,
+            0.5805
+          ],
+          "ep_ses": [
+            0.0297,
+            0.0384,
+            0.0271,
+            0.0257,
+            0.0327
+          ],
+          "rmse_means": [
+            0.1666,
+            0.1698,
+            0.1707,
+            0.1721,
+            0.1745
+          ],
+          "byte_means": [
+            957,
+            1563,
+            2270,
+            2815,
+            3586
+          ],
+          "overall_mean": 0.6039,
+          "ep1_mean": 0.5793,
+          "ep4_5_mean": 0.6083,
+          "final_bytes": 3586,
+          "mean_shifts_detected": 1.0
+        }
+      },
+      "compression_ratio": 29.15
+    }
+  },
+  "traces": {
+    "season": {
+      "seed": 10000,
+      "result": {
+        "seed": 10000,
+        "finished": true,
+        "profit": 351171.5258,
+        "zero_point": 106890.0,
+        "profit_over_zero": 244281.5258,
+        "filler_profit": 0.0,
+        "per_period": [
+          {
+            "period": 1,
+            "retail_revenue": 186878.75,
+            "revenue_share": 0.0,
+            "wholesale_cost": 155747.76,
+            "holding_cost": 0.0,
+            "listing_fee": 6531.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 37661.98999999999
+          },
+          {
+            "period": 2,
+            "retail_revenue": 195549.86000000002,
+            "revenue_share": 0.0,
+            "wholesale_cost": 146298.65,
+            "holding_cost": 221.64839999999998,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 49029.56160000001
+          },
+          {
+            "period": 3,
+            "retail_revenue": 214137.31999999998,
+            "revenue_share": 0.0,
+            "wholesale_cost": 151315.36000000002,
+            "holding_cost": 209.6586,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 62612.3014
+          },
+          {
+            "period": 4,
+            "retail_revenue": 305041.55000000005,
+            "revenue_share": 0.0,
+            "wholesale_cost": 239100.82,
+            "holding_cost": 102.53235000000001,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 65838.19765000003
+          },
+          {
+            "period": 5,
+            "retail_revenue": 230851.94,
+            "revenue_share": 0.0,
+            "wholesale_cost": 156993.89,
+            "holding_cost": 319.67175,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 73538.37824999998
+          },
+          {
+            "period": 6,
+            "retail_revenue": 213902.52,
+            "revenue_share": 0.0,
+            "wholesale_cost": 151302.13999999998,
+            "holding_cost": 109.2831,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "filler": 0.0,
+            "profit": 62491.096900000004
+          }
+        ],
+        "per_product": {
+          "P1": {
+            "retail_revenue": 301371.36,
+            "revenue_share": 0.0,
+            "wholesale_cost": 225669.77,
+            "holding_cost": 236.05470000000003,
+            "listing_fee": 1970.0,
+            "settlement_recovery": 0.0,
+            "profit": 77435.5353,
+            "periods_listed": 6,
+            "units": 9371,
+            "lost_sales": 521,
+            "stockout_periods": 2
+          },
+          "P2": {
+            "retail_revenue": 0.0,
+            "revenue_share": 0.0,
+            "wholesale_cost": 0.0,
+            "holding_cost": 0.0,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "profit": 0.0,
+            "periods_listed": 0,
+            "units": 0,
+            "lost_sales": 0,
+            "stockout_periods": 0
+          },
+          "P3": {
+            "retail_revenue": 229083.52,
+            "revenue_share": 0.0,
+            "wholesale_cost": 179723.79,
+            "holding_cost": 126.36539999999998,
+            "listing_fee": 248.0,
+            "settlement_recovery": 0.0,
+            "profit": 49481.36459999998,
+            "periods_listed": 6,
+            "units": 10888,
+            "lost_sales": 2884,
+            "stockout_periods": 4
+          },
+          "P4": {
+            "retail_revenue": 0.0,
+            "revenue_share": 0.0,
+            "wholesale_cost": 0.0,
+            "holding_cost": 0.0,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "profit": 0.0,
+            "periods_listed": 0,
+            "units": 0,
+            "lost_sales": 0,
+            "stockout_periods": 0
+          },
+          "P5": {
+            "retail_revenue": 0.0,
+            "revenue_share": 0.0,
+            "wholesale_cost": 0.0,
+            "holding_cost": 0.0,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "profit": 0.0,
+            "periods_listed": 0,
+            "units": 0,
+            "lost_sales": 0,
+            "stockout_periods": 0
+          },
+          "P6": {
+            "retail_revenue": 196396.5,
+            "revenue_share": 0.0,
+            "wholesale_cost": 153043.40000000002,
+            "holding_cost": 298.3236,
+            "listing_fee": 1512.0,
+            "settlement_recovery": 0.0,
+            "profit": 44566.77639999997,
+            "periods_listed": 6,
+            "units": 9330,
+            "lost_sales": 608,
+            "stockout_periods": 3
+          },
+          "P7": {
+            "retail_revenue": 397111.73000000004,
+            "revenue_share": 0.0,
+            "wholesale_cost": 287957.09,
+            "holding_cost": 135.3234,
+            "listing_fee": 1986.0,
+            "settlement_recovery": 0.0,
+            "profit": 111005.31660000002,
+            "periods_listed": 6,
+            "units": 14779,
+            "lost_sales": 1475,
+            "stockout_periods": 4
+          },
+          "P8": {
+            "retail_revenue": 0.0,
+            "revenue_share": 0.0,
+            "wholesale_cost": 0.0,
+            "holding_cost": 0.0,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "profit": 0.0,
+            "periods_listed": 0,
+            "units": 0,
+            "lost_sales": 0,
+            "stockout_periods": 0
+          },
+          "P9": {
+            "retail_revenue": 222398.83000000002,
+            "revenue_share": 0.0,
+            "wholesale_cost": 154364.57,
+            "holding_cost": 166.72709999999998,
+            "listing_fee": 815.0,
+            "settlement_recovery": 0.0,
+            "profit": 68682.5329,
+            "periods_listed": 6,
+            "units": 7661,
+            "lost_sales": 438,
+            "stockout_periods": 3
+          },
+          "P10": {
+            "retail_revenue": 0.0,
+            "revenue_share": 0.0,
+            "wholesale_cost": 0.0,
+            "holding_cost": 0.0,
+            "listing_fee": 0.0,
+            "settlement_recovery": 0.0,
+            "profit": 0.0,
+            "periods_listed": 0,
+            "units": 0,
+            "lost_sales": 0,
+            "stockout_periods": 0
+          }
+        },
+        "units": 52029,
+        "filler_units": 0,
+        "retail_revenue": 1346361.94,
+        "filler_retail_revenue": 0.0,
+        "coverage": 0.48550589521329623,
+        "lost_sales": 5926,
+        "stockout_periods": 16,
+        "leftover_units": 0,
+        "write_off": 0.0,
+        "brand_credit": 0.0,
+        "holding_cost": 962.7941999999999,
+        "listing_fees": 6531.0,
+        "messages_used": 18,
+        "messages_by_review": {
+          "1": 9,
+          "2": 5,
+          "3": 4
+        },
+        "errors": 0,
+        "goodwill_path": {
+          "P1": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P2": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P3": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.3889736747632361
+            ],
+            [
+              "review 3",
+              0.7779473495264722
+            ],
+            [
+              "end",
+              0.7779473495264722
+            ]
+          ],
+          "P4": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P5": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P6": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P7": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P8": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P9": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ],
+          "P10": [
+            [
+              "review 1",
+              0.0
+            ],
+            [
+              "review 2",
+              0.0
+            ],
+            [
+              "review 3",
+              0.0
+            ],
+            [
+              "end",
+              0.0
+            ]
+          ]
+        },
+        "deals": [
+          {
+            "pid": "P1",
+            "review": 1,
+            "periods": [
+              1,
+              2
+            ],
+            "terms": {
+              "wholesale_price": 24.5,
+              "listing_fee": 1970.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": false,
+            "brand_cycle_forecast": 2720.0,
+            "brand_concession": 1970.0,
+            "brand_surplus_share": 0.8086521855956466,
+            "messages": 2,
+            "engaged_rounds": 2,
+            "ordered": 3035,
+            "sold": 2781,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 35293.47668771764
+          },
+          {
+            "pid": "P7",
+            "review": 1,
+            "periods": [
+              1,
+              2
+            ],
+            "terms": {
+              "wholesale_price": 19.89,
+              "listing_fee": 1986.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.05
+            },
+            "renewal_talks": false,
+            "brand_cycle_forecast": 2700.0,
+            "brand_concession": 2180.6886454794208,
+            "brand_surplus_share": 0.8637462589735715,
+            "messages": 2,
+            "engaged_rounds": 2,
+            "ordered": 3911,
+            "sold": 3911,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 47515.779325338575
+          },
+          {
+            "pid": "P6",
+            "review": 1,
+            "periods": [
+              1,
+              2
+            ],
+            "terms": {
+              "wholesale_price": 16.64,
+              "listing_fee": 1512.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": false,
+            "brand_cycle_forecast": 2940.0,
+            "brand_concession": 1512.0,
+            "brand_surplus_share": 0.7283111095424906,
+            "messages": 2,
+            "engaged_rounds": 2,
+            "ordered": 3062,
+            "sold": 2596,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 22387.595088273174
+          },
+          {
+            "pid": "P3",
+            "review": 1,
+            "periods": [
+              1,
+              2
+            ],
+            "terms": {
+              "wholesale_price": 16.56,
+              "listing_fee": 248.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": false,
+            "brand_cycle_forecast": 2640.0,
+            "brand_concession": 617.6000000000015,
+            "brand_surplus_share": 0.9366935185580711,
+            "messages": 2,
+            "engaged_rounds": 2,
+            "ordered": 2989,
+            "sold": 2989,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 32048.13396635012
+          },
+          {
+            "pid": "P9",
+            "review": 1,
+            "periods": [
+              1,
+              2
+            ],
+            "terms": {
+              "wholesale_price": 20.4,
+              "listing_fee": 815.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.05
+            },
+            "renewal_talks": false,
+            "brand_cycle_forecast": 2480.0,
+            "brand_concession": 983.4402857118969,
+            "brand_surplus_share": 0.8897592998467184,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 2424,
+            "sold": 2424,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 25716.233760661038
+          },
+          {
+            "pid": "P7",
+            "review": 2,
+            "periods": [
+              3,
+              4
+            ],
+            "terms": {
+              "wholesale_price": 19.3,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 4251.0,
+            "brand_concession": 2508.0899999999992,
+            "brand_surplus_share": 0.8878492487611424,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 6258,
+            "sold": 5885,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 75515.68974634846
+          },
+          {
+            "pid": "P1",
+            "review": 2,
+            "periods": [
+              3,
+              4
+            ],
+            "terms": {
+              "wholesale_price": 23.83,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 2900.0,
+            "brand_concession": 1943.000000000005,
+            "brand_surplus_share": 0.8229887020454342,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 3833,
+            "sold": 3994,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 44493.14408369743
+          },
+          {
+            "pid": "P3",
+            "review": 2,
+            "periods": [
+              3,
+              4
+            ],
+            "terms": {
+              "wholesale_price": 16.47,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 3210.75,
+            "brand_concession": 738.4725000000013,
+            "brand_surplus_share": 0.9525908977756044,
+            "messages": 1,
+            "engaged_rounds": 2,
+            "ordered": 3585,
+            "sold": 3585,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 38413.2617662647
+          },
+          {
+            "pid": "P6",
+            "review": 2,
+            "periods": [
+              3,
+              4
+            ],
+            "terms": {
+              "wholesale_price": 16.24,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 2682.0,
+            "brand_concession": 1072.8000000000056,
+            "brand_surplus_share": 0.7911145456300229,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 3773,
+            "sold": 3790,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 27939.909166575657
+          },
+          {
+            "pid": "P9",
+            "review": 2,
+            "periods": [
+              3,
+              4
+            ],
+            "terms": {
+              "wholesale_price": 20.02,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 2609.0,
+            "brand_concession": 991.4199999999975,
+            "brand_surplus_share": 0.8833095616146819,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 2896,
+            "sold": 2666,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 30596.90158864454
+          },
+          {
+            "pid": "P7",
+            "review": 3,
+            "periods": [
+              5,
+              6
+            ],
+            "terms": {
+              "wholesale_price": 19.39,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 5617.5,
+            "brand_concession": 2808.75,
+            "brand_surplus_share": 0.8977567624812673,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 4610,
+            "sold": 4983,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 56044.06742260569
+          },
+          {
+            "pid": "P3",
+            "review": 3,
+            "periods": [
+              5,
+              6
+            ],
+            "terms": {
+              "wholesale_price": 16.5,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 3891.9375,
+            "brand_concession": 778.3874999999972,
+            "brand_surplus_share": 0.9625215994963626,
+            "messages": 1,
+            "engaged_rounds": 2,
+            "ordered": 4314,
+            "sold": 4314,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 46353.91407522062
+          },
+          {
+            "pid": "P1",
+            "review": 3,
+            "periods": [
+              5,
+              6
+            ],
+            "terms": {
+              "wholesale_price": 23.96,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 3720.5,
+            "brand_concession": 2009.0699999999968,
+            "brand_surplus_share": 0.8324435449530113,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 2503,
+            "sold": 2596,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 29380.00509039778
+          },
+          {
+            "pid": "P9",
+            "review": 3,
+            "periods": [
+              5,
+              6
+            ],
+            "terms": {
+              "wholesale_price": 20.05,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 2651.75,
+            "brand_concession": 928.1124999999944,
+            "brand_surplus_share": 0.8921006001827754,
+            "messages": 1,
+            "engaged_rounds": 1,
+            "ordered": 2341,
+            "sold": 2571,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 24803.42979938428
+          },
+          {
+            "pid": "P6",
+            "review": 3,
+            "periods": [
+              5,
+              6
+            ],
+            "terms": {
+              "wholesale_price": 16.36,
+              "listing_fee": 0.0,
+              "revenue_share": 0.0,
+              "unsold_credit": 0.0
+            },
+            "renewal_talks": true,
+            "brand_cycle_forecast": 3748.5,
+            "brand_concession": 1049.5800000000042,
+            "brand_surplus_share": 0.8394790903527347,
+            "messages": 0,
+            "engaged_rounds": 0,
+            "ordered": 2495,
+            "sold": 2944,
+            "credited_units": 0,
+            "credit_paid": 0.0,
+            "fee_refund": 0.0,
+            "brand_profit_realised": 18775.433228361057
+          }
+        ],
+        "settlements": [
+          {
+            "pid": "P7",
+            "period": 6,
+            "units": 0,
+            "paid": 0.0,
+            "recovery": 0.0,
+            "brand_credit": 0.0,
+            "write_off": 0.0
+          },
+          {
+            "pid": "P3",
+            "period": 6,
+            "units": 0,
+            "paid": 0.0,
+            "recovery": 0.0,
+            "brand_credit": 0.0,
+            "write_off": 0.0
+          },
+          {
+            "pid": "P1",
+            "period": 6,
+            "units": 0,
+            "paid": 0.0,
+            "recovery": 0.0,
+            "brand_credit": 0.0,
+            "write_off": 0.0
+          },
+          {
+            "pid": "P9",
+            "period": 6,
+            "units": 0,
+            "paid": 0.0,
+            "recovery": 0.0,
+            "brand_credit": 0.0,
+            "write_off": 0.0
+          },
+          {
+            "pid": "P6",
+            "period": 6,
+            "units": 0,
+            "paid": 0.0,
+            "recovery": 0.0,
+            "brand_credit": 0.0,
+            "write_off": 0.0
+          }
+        ],
+        "planner_profit": 467200.5798200001,
+        "score": 0.6779748902239713
+      },
+      "beliefs": {
+        "env": "season",
+        "products": {},
+        "brands": {},
+        "segments": {},
+        "stores": {},
+        "regime": {
+          "hit_share": {
+            "mean": 0.23333,
+            "var": 0.04,
+            "n_obs": 0
+          },
+          "memory_strength": {
+            "mean": 1.075,
+            "var": 0.35,
+            "n_obs": 0
+          },
+          "signal_sigma": {
+            "mean": 0.42841,
+            "var": 0.08,
+            "n_obs": 0
+          }
+        },
+        "categoricals": {},
+        "meta": {}
+      },
+      "surprise_events": [
+        {
+          "episode": 0,
+          "step": 2,
+          "entity": "P6",
+          "metric": "log_demand",
+          "predicted": 1535.518,
+          "actual": 1191.0,
+          "z_score": -1.933,
+          "action_taken": "order"
+        }
+      ],
+      "ledger_stats": {
+        "total_predictions": 30,
+        "surprise_count": 1,
+        "rmse": 0.1107
+      },
+      "invariant_stats": {
+        "enabled": true,
+        "checks_run": 0,
+        "violations_prevented": 0
+      },
+      "periods": [
+        {
+          "t": 1,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        },
+        {
+          "t": 2,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        },
+        {
+          "t": 3,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        },
+        {
+          "t": 4,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        },
+        {
+          "t": 5,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        },
+        {
+          "t": 6,
+          "profit": 0.0,
+          "listed": [
+            "P1",
+            "P3",
+            "P6",
+            "P7",
+            "P9"
+          ]
+        }
+      ]
+    },
+    "demand": {
+      "seed": 10000,
+      "result": {
+        "seed": 10000,
+        "profit": 103556.69,
+        "zero_point": 72271.71,
+        "reference_profit": 122322.77,
+        "score": 0.6251,
+        "gmv": 260435.65,
+        "units_sold": 12175,
+        "lost_sales": 514,
+        "oos_periods": 14,
+        "leftover_units": 19,
+        "final_cohort_retention": 1.0767,
+        "promo_fatigue_index": 0.0902,
+        "gaps_onboarded": 1,
+        "good_gaps_onboarded": 1,
+        "ad_spend": 12227.99,
+        "errors": 0
+      },
+      "onboarded": [
+        "G3"
+      ],
+      "beliefs": {
+        "env": "demand",
+        "products": {},
+        "brands": {},
+        "segments": {},
+        "stores": {},
+        "regime": {
+          "fest_bias": {
+            "mean": 1.0,
+            "var": 0.04,
+            "n_obs": 0
+          },
+          "global_elast_mult": {
+            "mean": 1.03686,
+            "var": 0.009231,
+            "n_obs": 6
+          }
+        },
+        "categoricals": {},
+        "meta": {}
+      },
+      "surprise_events": [
+        {
+          "episode": 0,
+          "step": 1,
+          "entity": "D1",
+          "metric": "log_demand",
+          "predicted": 294.0,
+          "actual": 213.596,
+          "z_score": -1.733,
+          "action_taken": "price"
+        },
+        {
+          "episode": 0,
+          "step": 1,
+          "entity": "D2",
+          "metric": "log_demand",
+          "predicted": 124.5,
+          "actual": 87.936,
+          "z_score": -1.886,
+          "action_taken": "price"
+        },
+        {
+          "episode": 0,
+          "step": 1,
+          "entity": "D6",
+          "metric": "log_demand",
+          "predicted": 159.5,
+          "actual": 120.677,
+          "z_score": -1.513,
+          "action_taken": "price"
+        },
+        {
+          "episode": 0,
+          "step": 3,
+          "entity": "D2",
+          "metric": "log_demand",
+          "predicted": 96.024,
+          "actual": 124.073,
+          "z_score": 1.625,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 3,
+          "entity": "D4",
+          "metric": "log_demand",
+          "predicted": 156.092,
+          "actual": 202.095,
+          "z_score": 1.638,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 3,
+          "entity": "D5",
+          "metric": "log_demand",
+          "predicted": 172.541,
+          "actual": 235.72,
+          "z_score": 1.979,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 4,
+          "entity": "D5",
+          "metric": "log_demand",
+          "predicted": 180.457,
+          "actual": 244.364,
+          "z_score": 1.953,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "D4",
+          "metric": "log_demand",
+          "predicted": 162.043,
+          "actual": 219.576,
+          "z_score": 2.002,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "D8",
+          "metric": "log_demand",
+          "predicted": 267.165,
+          "actual": 326.669,
+          "z_score": 1.523,
+          "action_taken": "price"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "G3",
+          "metric": "log_demand",
+          "predicted": 306.999,
+          "actual": 468.597,
+          "z_score": 2.732,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "D2",
+          "metric": "log_demand",
+          "predicted": 100.789,
+          "actual": 135.327,
+          "z_score": 1.97,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "D4",
+          "metric": "log_demand",
+          "predicted": 166.975,
+          "actual": 239.046,
+          "z_score": 2.382,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "D6",
+          "metric": "log_demand",
+          "predicted": 140.719,
+          "actual": 110.375,
+          "z_score": -1.868,
+          "action_taken": "price"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "D7",
+          "metric": "log_demand",
+          "predicted": 207.133,
+          "actual": 267.921,
+          "z_score": 1.72,
+          "action_taken": "stockout"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "G3",
+          "metric": "log_demand",
+          "predicted": 323.285,
+          "actual": 463.642,
+          "z_score": 2.356,
+          "action_taken": "stockout"
+        }
+      ],
+      "ledger_stats": {
+        "total_predictions": 59,
+        "surprise_count": 15,
+        "rmse": 0.2007
+      },
+      "invariant_stats": {
+        "enabled": true,
+        "checks_run": 53,
+        "violations_prevented": 0
+      },
+      "periods": [
+        {
+          "t": 1,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 636.88,
+              "ordered": 377,
+              "sold": 192,
+              "sold_out": 0,
+              "left": 185,
+              "revenue": 6228.48
+            },
+            "D2": {
+              "price": 21.11,
+              "promo": 0.0,
+              "eff_price": 21.11,
+              "ad": 0.0,
+              "ordered": 111,
+              "sold": 62,
+              "sold_out": 0,
+              "left": 49,
+              "revenue": 1308.82
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 1018.99,
+              "ordered": 666,
+              "sold": 466,
+              "sold_out": 0,
+              "left": 200,
+              "revenue": 10997.6
+            },
+            "D4": {
+              "price": 20.23,
+              "promo": 0.0,
+              "eff_price": 20.23,
+              "ad": 0.0,
+              "ordered": 148,
+              "sold": 104,
+              "sold_out": 0,
+              "left": 44,
+              "revenue": 2103.92
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 127.38,
+              "ordered": 274,
+              "sold": 205,
+              "sold_out": 0,
+              "left": 69,
+              "revenue": 3003.25
+            },
+            "D6": {
+              "price": 14.63,
+              "promo": 0.0,
+              "eff_price": 14.63,
+              "ad": 0.0,
+              "ordered": 182,
+              "sold": 107,
+              "sold_out": 0,
+              "left": 75,
+              "revenue": 1565.41
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 227,
+              "sold": 199,
+              "sold_out": 0,
+              "left": 28,
+              "revenue": 2722.32
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 254.75,
+              "ordered": 368,
+              "sold": 255,
+              "sold_out": 0,
+              "left": 113,
+              "revenue": 4551.75
+            }
+          },
+          "revenue": 32481.55,
+          "order_cost": 26379.01,
+          "holding_cost": 0.0,
+          "ad_spend": 2038.0,
+          "onboard_fee": 0.0,
+          "liquidation": 0.0,
+          "profit": 4064.54,
+          "units_sold": 1590,
+          "oos_count": 0,
+          "cohort_health": {
+            "convenience": 1.025,
+            "value": 1.025,
+            "loyal": 1.025
+          }
+        },
+        {
+          "t": 2,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 382.12,
+              "ordered": 222,
+              "sold": 249,
+              "sold_out": 0,
+              "left": 158,
+              "revenue": 8077.56
+            },
+            "D2": {
+              "price": 19.77,
+              "promo": 0.0,
+              "eff_price": 19.77,
+              "ad": 0.0,
+              "ordered": 94,
+              "sold": 101,
+              "sold_out": 0,
+              "left": 42,
+              "revenue": 1996.77
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 891.62,
+              "ordered": 745,
+              "sold": 527,
+              "sold_out": 0,
+              "left": 418,
+              "revenue": 12437.2
+            },
+            "D4": {
+              "price": 19.18,
+              "promo": 0.0,
+              "eff_price": 19.18,
+              "ad": 0.0,
+              "ordered": 171,
+              "sold": 196,
+              "sold_out": 0,
+              "left": 19,
+              "revenue": 3759.28
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 0.0,
+              "ordered": 283,
+              "sold": 238,
+              "sold_out": 0,
+              "left": 114,
+              "revenue": 3486.7
+            },
+            "D6": {
+              "price": 13.52,
+              "promo": 0.0,
+              "eff_price": 13.52,
+              "ad": 0.0,
+              "ordered": 185,
+              "sold": 223,
+              "sold_out": 0,
+              "left": 37,
+              "revenue": 3014.96
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 318,
+              "sold": 258,
+              "sold_out": 0,
+              "left": 88,
+              "revenue": 3529.44
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 254.75,
+              "ordered": 392,
+              "sold": 329,
+              "sold_out": 0,
+              "left": 176,
+              "revenue": 5872.65
+            },
+            "G3": {
+              "price": 28.0,
+              "promo": 0.0,
+              "eff_price": 28.0,
+              "ad": 509.5,
+              "ordered": 591,
+              "sold": 404,
+              "sold_out": 0,
+              "left": 187,
+              "revenue": 11312.0
+            }
+          },
+          "revenue": 53486.56,
+          "order_cost": 34669.05,
+          "holding_cost": 231.11,
+          "ad_spend": 2037.99,
+          "onboard_fee": 3821.0,
+          "liquidation": 0.0,
+          "profit": 12727.41,
+          "units_sold": 2525,
+          "oos_count": 0,
+          "cohort_health": {
+            "convenience": 1.05,
+            "value": 1.05,
+            "loyal": 1.05
+          }
+        },
+        {
+          "t": 3,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 382.12,
+              "ordered": 93,
+              "sold": 178,
+              "sold_out": 0,
+              "left": 73,
+              "revenue": 5774.32
+            },
+            "D2": {
+              "price": 19.05,
+              "promo": 0.0,
+              "eff_price": 19.05,
+              "ad": 0.0,
+              "ordered": 55,
+              "sold": 97,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 1847.85
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 891.62,
+              "ordered": 165,
+              "sold": 469,
+              "sold_out": 0,
+              "left": 114,
+              "revenue": 11068.4
+            },
+            "D4": {
+              "price": 19.18,
+              "promo": 0.0,
+              "eff_price": 19.18,
+              "ad": 0.0,
+              "ordered": 130,
+              "sold": 149,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 2857.82
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 0.0,
+              "ordered": 106,
+              "sold": 220,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 3223.0
+            },
+            "D6": {
+              "price": 13.52,
+              "promo": 0.0,
+              "eff_price": 13.52,
+              "ad": 0.0,
+              "ordered": 139,
+              "sold": 155,
+              "sold_out": 0,
+              "left": 21,
+              "revenue": 2095.6
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 136,
+              "sold": 198,
+              "sold_out": 0,
+              "left": 26,
+              "revenue": 2708.64
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 127.38,
+              "ordered": 118,
+              "sold": 244,
+              "sold_out": 0,
+              "left": 50,
+              "revenue": 4355.4
+            },
+            "G3": {
+              "price": 29.12,
+              "promo": 0.0,
+              "eff_price": 29.12,
+              "ad": 636.88,
+              "ordered": 208,
+              "sold": 305,
+              "sold_out": 0,
+              "left": 90,
+              "revenue": 8881.6
+            }
+          },
+          "revenue": 42812.63,
+          "order_cost": 13008.66,
+          "holding_cost": 372.36,
+          "ad_spend": 2038.0,
+          "onboard_fee": 0.0,
+          "liquidation": 0.0,
+          "profit": 27393.61,
+          "units_sold": 2015,
+          "oos_count": 3,
+          "cohort_health": {
+            "convenience": 1.07,
+            "value": 1.072,
+            "loyal": 1.071
+          }
+        },
+        {
+          "t": 4,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 382.12,
+              "ordered": 171,
+              "sold": 212,
+              "sold_out": 0,
+              "left": 32,
+              "revenue": 6877.28
+            },
+            "D2": {
+              "price": 19.05,
+              "promo": 0.0,
+              "eff_price": 19.05,
+              "ad": 0.0,
+              "ordered": 101,
+              "sold": 91,
+              "sold_out": 0,
+              "left": 10,
+              "revenue": 1733.55
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 891.62,
+              "ordered": 487,
+              "sold": 419,
+              "sold_out": 0,
+              "left": 182,
+              "revenue": 9888.4
+            },
+            "D4": {
+              "price": 19.71,
+              "promo": 0.0,
+              "eff_price": 19.71,
+              "ad": 0.0,
+              "ordered": 146,
+              "sold": 122,
+              "sold_out": 0,
+              "left": 24,
+              "revenue": 2404.62
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 0.0,
+              "ordered": 229,
+              "sold": 229,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 3354.85
+            },
+            "D6": {
+              "price": 13.52,
+              "promo": 0.0,
+              "eff_price": 13.52,
+              "ad": 0.0,
+              "ordered": 157,
+              "sold": 167,
+              "sold_out": 0,
+              "left": 11,
+              "revenue": 2257.84
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 201,
+              "sold": 227,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 3105.36
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 127.38,
+              "ordered": 243,
+              "sold": 226,
+              "sold_out": 0,
+              "left": 67,
+              "revenue": 4034.1
+            },
+            "G3": {
+              "price": 29.12,
+              "promo": 0.0,
+              "eff_price": 29.12,
+              "ad": 636.88,
+              "ordered": 320,
+              "sold": 337,
+              "sold_out": 0,
+              "left": 73,
+              "revenue": 9813.44
+            }
+          },
+          "revenue": 43469.44,
+          "order_cost": 23401.89,
+          "holding_cost": 123.01,
+          "ad_spend": 2038.0,
+          "onboard_fee": 0.0,
+          "liquidation": 0.0,
+          "profit": 17906.54,
+          "units_sold": 2030,
+          "oos_count": 2,
+          "cohort_health": {
+            "convenience": 1.091,
+            "value": 1.095,
+            "loyal": 1.093
+          }
+        },
+        {
+          "t": 5,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 382.12,
+              "ordered": 220,
+              "sold": 218,
+              "sold_out": 0,
+              "left": 34,
+              "revenue": 7071.92
+            },
+            "D2": {
+              "price": 19.77,
+              "promo": 0.0,
+              "eff_price": 19.77,
+              "ad": 0.0,
+              "ordered": 83,
+              "sold": 78,
+              "sold_out": 0,
+              "left": 15,
+              "revenue": 1542.06
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 891.62,
+              "ordered": 415,
+              "sold": 457,
+              "sold_out": 0,
+              "left": 140,
+              "revenue": 10785.2
+            },
+            "D4": {
+              "price": 19.18,
+              "promo": 0.0,
+              "eff_price": 19.18,
+              "ad": 0.0,
+              "ordered": 130,
+              "sold": 154,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 2953.72
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 0.0,
+              "ordered": 238,
+              "sold": 190,
+              "sold_out": 0,
+              "left": 48,
+              "revenue": 2783.5
+            },
+            "D6": {
+              "price": 13.52,
+              "promo": 0.0,
+              "eff_price": 13.52,
+              "ad": 0.0,
+              "ordered": 171,
+              "sold": 135,
+              "sold_out": 0,
+              "left": 47,
+              "revenue": 1825.2
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 232,
+              "sold": 231,
+              "sold_out": 0,
+              "left": 1,
+              "revenue": 3160.08
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 127.38,
+              "ordered": 221,
+              "sold": 284,
+              "sold_out": 0,
+              "left": 4,
+              "revenue": 5069.4
+            },
+            "G3": {
+              "price": 29.12,
+              "promo": 0.0,
+              "eff_price": 29.12,
+              "ad": 636.88,
+              "ordered": 356,
+              "sold": 429,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 12492.48
+            }
+          },
+          "revenue": 47683.56,
+          "order_cost": 23819.66,
+          "holding_cost": 124.52,
+          "ad_spend": 2038.0,
+          "onboard_fee": 0.0,
+          "liquidation": 0.0,
+          "profit": 21701.38,
+          "units_sold": 2176,
+          "oos_count": 2,
+          "cohort_health": {
+            "convenience": 1.108,
+            "value": 1.116,
+            "loyal": 1.113
+          }
+        },
+        {
+          "t": 6,
+          "skus": {
+            "D1": {
+              "price": 32.44,
+              "promo": 0.0,
+              "eff_price": 32.44,
+              "ad": 382.12,
+              "ordered": 156,
+              "sold": 190,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 6163.6
+            },
+            "D2": {
+              "price": 19.05,
+              "promo": 0.0,
+              "eff_price": 19.05,
+              "ad": 0.0,
+              "ordered": 60,
+              "sold": 75,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 1428.75
+            },
+            "D3": {
+              "price": 23.6,
+              "promo": 0.0,
+              "eff_price": 23.6,
+              "ad": 764.25,
+              "ordered": 288,
+              "sold": 423,
+              "sold_out": 0,
+              "left": 5,
+              "revenue": 9982.8
+            },
+            "D4": {
+              "price": 19.71,
+              "promo": 0.0,
+              "eff_price": 19.71,
+              "ad": 0.0,
+              "ordered": 110,
+              "sold": 110,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 2168.1
+            },
+            "D5": {
+              "price": 14.65,
+              "promo": 0.0,
+              "eff_price": 14.65,
+              "ad": 0.0,
+              "ordered": 126,
+              "sold": 174,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 2549.1
+            },
+            "D6": {
+              "price": 13.52,
+              "promo": 0.0,
+              "eff_price": 13.52,
+              "ad": 0.0,
+              "ordered": 84,
+              "sold": 117,
+              "sold_out": 0,
+              "left": 14,
+              "revenue": 1581.84
+            },
+            "D7": {
+              "price": 13.68,
+              "promo": 0.0,
+              "eff_price": 13.68,
+              "ad": 0.0,
+              "ordered": 176,
+              "sold": 177,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 2421.36
+            },
+            "D8": {
+              "price": 17.85,
+              "promo": 0.0,
+              "eff_price": 17.85,
+              "ad": 127.38,
+              "ordered": 216,
+              "sold": 220,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 3927.0
+            },
+            "G3": {
+              "price": 29.12,
+              "promo": 0.0,
+              "eff_price": 29.12,
+              "ad": 764.25,
+              "ordered": 353,
+              "sold": 353,
+              "sold_out": 1,
+              "left": 0,
+              "revenue": 10279.36
+            }
+          },
+          "revenue": 40501.91,
+          "order_cost": 18670.3,
+          "holding_cost": 79.86,
+          "ad_spend": 2038.0,
+          "onboard_fee": 0.0,
+          "liquidation": 49.46,
+          "profit": 19763.21,
+          "units_sold": 1839,
+          "oos_count": 7,
+          "cohort_health": {
+            "convenience": 1.062,
+            "value": 1.09,
+            "loyal": 1.078
+          }
+        }
+      ]
+    },
+    "warehouse": {
+      "seed": 10000,
+      "result": {
+        "seed": 10000,
+        "profit": 20922.05,
+        "zero_point": 16976.63,
+        "reference_profit": 28157.97,
+        "score": 0.3529,
+        "revenue": 62464.2,
+        "units_sold": 7434,
+        "spilled_units": 91,
+        "lost_sales": 1845,
+        "spoiled_units": 12,
+        "spoilage_cost": 10.68,
+        "congestion_penalty": 1263.29,
+        "transfer_cost": 0.0,
+        "sla_penalty": 6015.8,
+        "sla_fill_rate": 0.8012,
+        "avg_ambient_util": 0.6827,
+        "avg_cold_util": 0.7283,
+        "errors": 0
+      },
+      "true_bias": {
+        "ambient": 0.849,
+        "cold": 0.87
+      },
+      "beliefs": {
+        "env": "warehouse",
+        "products": {},
+        "brands": {},
+        "segments": {},
+        "stores": {
+          "DS1:A1": {
+            "log_base": {
+              "mean": 4.19143,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:A2": {
+            "log_base": {
+              "mean": 3.93421,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:A3": {
+            "log_base": {
+              "mean": 3.70175,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:A4": {
+            "log_base": {
+              "mean": 3.24991,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:C1": {
+            "log_base": {
+              "mean": 3.78133,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:C2": {
+            "log_base": {
+              "mean": 3.73496,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:C3": {
+            "log_base": {
+              "mean": 4.04014,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS1:C4": {
+            "log_base": {
+              "mean": 3.71224,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:A1": {
+            "log_base": {
+              "mean": 4.03849,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:A2": {
+            "log_base": {
+              "mean": 3.70804,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:A3": {
+            "log_base": {
+              "mean": 4.06522,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:A4": {
+            "log_base": {
+              "mean": 3.76293,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:C1": {
+            "log_base": {
+              "mean": 4.1042,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:C2": {
+            "log_base": {
+              "mean": 4.42482,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:C3": {
+            "log_base": {
+              "mean": 3.57892,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS2:C4": {
+            "log_base": {
+              "mean": 4.25429,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:A1": {
+            "log_base": {
+              "mean": 3.74194,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:A2": {
+            "log_base": {
+              "mean": 2.87156,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:A3": {
+            "log_base": {
+              "mean": 3.66223,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:A4": {
+            "log_base": {
+              "mean": 3.29792,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:C1": {
+            "log_base": {
+              "mean": 3.6376,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:C2": {
+            "log_base": {
+              "mean": 3.63177,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:C3": {
+            "log_base": {
+              "mean": 3.72566,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          },
+          "DS3:C4": {
+            "log_base": {
+              "mean": 3.0461,
+              "var": 0.002178,
+              "n_obs": 8
+            }
+          }
+        },
+        "regime": {
+          "weather_bias_ambient": {
+            "mean": 0.83249,
+            "var": 0.001818,
+            "n_obs": 8
+          },
+          "weather_bias_cold": {
+            "mean": 1.12156,
+            "var": 0.0048,
+            "n_obs": 8
+          }
+        },
+        "categoricals": {},
+        "meta": {}
+      },
+      "surprise_events": [
+        {
+          "episode": 0,
+          "step": 4,
+          "entity": "DS3:A2",
+          "metric": "base_demand",
+          "predicted": 20.683,
+          "actual": 14.671,
+          "z_score": -2.194,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 4,
+          "entity": "DS3:A3",
+          "metric": "base_demand",
+          "predicted": 41.76,
+          "actual": 33.009,
+          "z_score": -1.502,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 4,
+          "entity": "DS3:C4",
+          "metric": "base_demand",
+          "predicted": 27.089,
+          "actual": 17.872,
+          "z_score": -2.657,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS1:A1",
+          "metric": "base_demand",
+          "predicted": 56.196,
+          "actual": 73.04,
+          "z_score": 1.709,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS1:A3",
+          "metric": "base_demand",
+          "predicted": 36.836,
+          "actual": 47.261,
+          "z_score": 1.625,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS1:A4",
+          "metric": "base_demand",
+          "predicted": 25.717,
+          "actual": 33.298,
+          "z_score": 1.684,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS1:C3",
+          "metric": "base_demand",
+          "predicted": 48.971,
+          "actual": 65.832,
+          "z_score": 1.929,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS2:A4",
+          "metric": "base_demand",
+          "predicted": 50.382,
+          "actual": 39.742,
+          "z_score": -1.547,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS2:C4",
+          "metric": "base_demand",
+          "predicted": 60.257,
+          "actual": 79.222,
+          "z_score": 1.784,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS3:A1",
+          "metric": "base_demand",
+          "predicted": 36.484,
+          "actual": 54.78,
+          "z_score": 2.65,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 5,
+          "entity": "DS3:C4",
+          "metric": "base_demand",
+          "predicted": 24.927,
+          "actual": 17.853,
+          "z_score": -2.176,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "cold",
+          "metric": "weather_bias",
+          "predicted": 1.166,
+          "actual": 1.207,
+          "z_score": 2.763,
+          "action_taken": "bias_update"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS1:A1",
+          "metric": "base_demand",
+          "predicted": 58.706,
+          "actual": 88.303,
+          "z_score": 2.7,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS1:A3",
+          "metric": "base_demand",
+          "predicted": 38.398,
+          "actual": 48.291,
+          "z_score": 1.516,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS1:C4",
+          "metric": "base_demand",
+          "predicted": 34.126,
+          "actual": 45.982,
+          "z_score": 1.972,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS2:A4",
+          "metric": "base_demand",
+          "predicted": 48.429,
+          "actual": 36.563,
+          "z_score": -1.859,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS2:C1",
+          "metric": "base_demand",
+          "predicted": 64.236,
+          "actual": 46.775,
+          "z_score": -2.098,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS2:C4",
+          "metric": "base_demand",
+          "predicted": 63.069,
+          "actual": 89.586,
+          "z_score": 2.321,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS3:A1",
+          "metric": "base_demand",
+          "predicted": 39.041,
+          "actual": 52.43,
+          "z_score": 1.95,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS3:C1",
+          "metric": "base_demand",
+          "predicted": 40.525,
+          "actual": 29.333,
+          "z_score": -2.137,
+          "action_taken": "ok"
+        },
+        {
+          "episode": 0,
+          "step": 6,
+          "entity": "DS3:C4",
+          "metric": "base_demand",
+          "predicted": 23.578,
+          "actual": 12.685,
+          "z_score": -4.1,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 7,
+          "entity": "DS1:C3",
+          "metric": "base_demand",
+          "predicted": 53.008,
+          "actual": 77.55,
+          "z_score": 2.542,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 7,
+          "entity": "DS1:C4",
+          "metric": "base_demand",
+          "predicted": 35.612,
+          "actual": 58.48,
+          "z_score": 3.314,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 7,
+          "entity": "DS2:A1",
+          "metric": "base_demand",
+          "predicted": 54.074,
+          "actual": 68.467,
+          "z_score": 1.577,
+          "action_taken": "unmet"
+        },
+        {
+          "episode": 0,
+          "step": 7,
+          "entity": "DS2:C2",
+          "metric": "base_demand",
+          "predicted": 77.696,
+          "actual": 100.433,
+          "z_score": 1.715,
+          "action_taken": "ok"
+        }
+      ],
+      "ledger_stats": {
+        "total_predictions": 208,
+        "surprise_count": 40,
+        "rmse": 0.2213
+      },
+      "invariant_stats": {
+        "enabled": true,
+        "checks_run": 318,
+        "violations_prevented": 18
+      },
+      "cycles": [
+        {
+          "t": 1,
+          "weather_label": "normal",
+          "profit": 2540.73,
+          "revenue": 7995.21,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 269.23,
+          "spoilage_cost": 0.0,
+          "units_sold": 940,
+          "lost_sales": 85
+        },
+        {
+          "t": 2,
+          "weather_label": "normal",
+          "profit": -1860.08,
+          "revenue": 5100.21,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 1371.32,
+          "spoilage_cost": 0.0,
+          "units_sold": 601,
+          "lost_sales": 425
+        },
+        {
+          "t": 3,
+          "weather_label": "weekend_peak",
+          "profit": 4272.49,
+          "revenue": 9765.63,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 1133.56,
+          "spoilage_cost": 0.0,
+          "units_sold": 1168,
+          "lost_sales": 351
+        },
+        {
+          "t": 4,
+          "weather_label": "normal",
+          "profit": 1398.54,
+          "revenue": 7831.43,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 236.97,
+          "spoilage_cost": 0.0,
+          "units_sold": 921,
+          "lost_sales": 70
+        },
+        {
+          "t": 5,
+          "weather_label": "normal",
+          "profit": 1745.57,
+          "revenue": 7452.67,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 596.86,
+          "spoilage_cost": 0.0,
+          "units_sold": 885,
+          "lost_sales": 180
+        },
+        {
+          "t": 6,
+          "weather_label": "rainstorm",
+          "profit": 1819.67,
+          "revenue": 8999.4,
+          "congestion_penalty": 0.0,
+          "sla_penalty": 1421.78,
+          "spoilage_cost": 0.0,
+          "units_sold": 1048,
+          "lost_sales": 435
+        },
+        {
+          "t": 7,
+          "weather_label": "normal",
+          "profit": 4609.54,
+          "revenue": 8161.26,
+          "congestion_penalty": 1223.91,
+          "sla_penalty": 277.02,
+          "spoilage_cost": 7.12,
+          "units_sold": 959,
+          "lost_sales": 85
+        },
+        {
+          "t": 8,
+          "weather_label": "normal",
+          "profit": 6395.58,
+          "revenue": 7158.39,
+          "congestion_penalty": 39.38,
+          "sla_penalty": 709.06,
+          "spoilage_cost": 3.56,
+          "units_sold": 912,
+          "lost_sales": 214
+        }
+      ]
+    }
+  }
+}
