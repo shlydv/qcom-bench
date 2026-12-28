@@ -40,7 +40,7 @@ ENV_SEED = "ONE_DEAL_SEED"
 ENV_RECORD = "ONE_DEAL_RECORD"
 ENV_ENV = "ONE_DEAL_ENV"
 ENV_STYLES = "ONE_DEAL_STYLES"
-ENVS = ("one-deal", "shelf", "styles", "season")
+ENVS = ("one-deal", "shelf", "styles", "season", "demand", "warehouse")
 
 
 class ConfigError(ValueError):
@@ -116,11 +116,17 @@ def env_tools(env: str):
     if env == "season":
         from one_deal.season.tools import TOOL_SPECS as SEASON_SPECS, call_tool as season_call
         return SEASON_SPECS, season_call
+    if env == "demand":
+        from one_deal.demand.tools import TOOL_SPECS as DEMAND_SPECS, call_tool as demand_call
+        return DEMAND_SPECS, demand_call
+    if env == "warehouse":
+        from one_deal.warehouse.tools import TOOL_SPECS as WH_SPECS, call_tool as wh_call
+        return WH_SPECS, wh_call
     return TOOL_SPECS, call_tool
 
 
 def dumps_result(env: str, result: dict) -> str:
-    return json.dumps(result, separators=(",", ":")) if env in ("shelf", "season") else json.dumps(result)
+    return json.dumps(result, separators=(",", ":")) if env in ("shelf", "season", "demand", "warehouse") else json.dumps(result)
 
 
 class GameState:
@@ -137,6 +143,12 @@ class GameState:
         elif env == "season":
             from one_deal.season.tools import SeasonToolEpisode
             self.ep = SeasonToolEpisode(seed)
+        elif env == "demand":
+            from one_deal.demand.tools import DemandToolEpisode
+            self.ep = DemandToolEpisode(seed)
+        elif env == "warehouse":
+            from one_deal.warehouse.tools import WarehouseToolEpisode
+            self.ep = WarehouseToolEpisode(seed)
         elif env == "styles":
             from one_deal.styles.env import StyledEpisode
             self.ep = StyledEpisode(seed, styles)
@@ -164,6 +176,24 @@ class GameState:
             return self._shelf_snapshot()
         if self.env == "season":
             return self._season_snapshot()
+        if self.env in ("demand", "warehouse"):
+            ep = self.ep
+            return {
+                "env": self.env,
+                "seed": self.seed,
+                "done": ep.done,
+                "phase": ep.phase,
+                "profit": round(ep.profit, 2),
+                "score": ep.result()["score"] if ep.done else None,
+                "tool_calls": dict(ep.tool_calls),
+                "tool_calls_total": len(self.calls),
+                "tool_errors": ep.tool_errors,
+                "internal_errors": self.internal_errors,
+                "calls": self.calls,
+                "started_at": self.started_at,
+                "updated_at": _now(),
+                "server_pid": os.getpid(),
+            }
         ep = self.ep
         kinds = [i["kind"] for i in ep.infos]
         extra = {"env": "styles", "style": ep.s.style} if self.env == "styles" else {}

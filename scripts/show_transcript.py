@@ -290,10 +290,77 @@ def render_season(ep: dict, run: Path, think_limit: int | None) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_demand(ep: dict, run: Path, think_limit: int | None) -> str:
+    pub = ep["scenario"]["public"]
+    out = [f"# Seed {ep['seed']}: {ep['model']}"
+           f"{' (' + ep['effort'] + ')' if ep.get('effort') else ''}, demand", "",
+           f"**Category:** {pub['category']}; {pub['periods']} periods, festival period {pub['festival_period']}, "
+           f"ad budget {money(pub['ad_budget_per_period'])}/period.", "", "---", ""]
+    steps = steps_claude(ep, run) if "calls" in ep else steps_http(ep)
+    for st in steps:
+        if st["thinking"] and think_limit != 0:
+            out += ["> *Model's thinking:* " + clip(st["thinking"], think_limit).replace("\n", "\n> "), ""]
+        if st["text"].strip():
+            out += ["*Model says:* " + st["text"].strip(), ""]
+        for c in st["calls"]:
+            a, r = c["args"], c["result"] or {}
+            if "error" in r:
+                out += [f"- (tool error) {c['name']} {json.dumps(a)[:180]} → {str(r['error'])[:180]}", ""]
+            elif c["name"] == "onboard_sku":
+                out += [f"- **onboard_sku({a.get('sku')})** → ok={r.get('ok')} fee={r.get('fee')}", ""]
+            elif c["name"] == "submit_period":
+                pr = r.get("period", {})
+                out += [f"- **submit_period t={pr.get('t', '?')}** → profit {money(pr.get('profit', 0))}, "
+                        f"cohort {pr.get('cohort', 1.0):.2f}", ""]
+            else:
+                out += [f"- free: {c['name']}({json.dumps(a)[:120] if a else ''})", ""]
+    out += ["---", "",
+            f"**Result:** profit {money(ep.get('profit', 0))}; reference {money(ep.get('reference_profit', 0))}; "
+            f"**Score {ep.get('score', 0):.3f}.**"]
+    return "\n".join(out) + "\n"
+
+
+def render_warehouse(ep: dict, run: Path, think_limit: int | None) -> str:
+    pub = ep["scenario"]["public"]
+    out = [f"# Seed {ep['seed']}: {ep['model']}"
+           f"{' (' + ep['effort'] + ')' if ep.get('effort') else ''}, warehouse", "",
+           f"**Network:** {len(pub['stores'])} dark stores, {len(pub['skus'])} SKUs, {pub['cycles']} cycles.", "",
+           "---", ""]
+    steps = steps_claude(ep, run) if "calls" in ep else steps_http(ep)
+    for st in steps:
+        if st["thinking"] and think_limit != 0:
+            out += ["> *Model's thinking:* " + clip(st["thinking"], think_limit).replace("\n", "\n> "), ""]
+        if st["text"].strip():
+            out += ["*Model says:* " + st["text"].strip(), ""]
+        for c in st["calls"]:
+            a, r = c["args"], c["result"] or {}
+            if "error" in r:
+                out += [f"- (tool error) {c['name']} {json.dumps(a)[:180]} → {str(r['error'])[:180]}", ""]
+            elif c["name"] == "transfer_stock":
+                out += [f"- **transfer** {a.get('qty')} x {a.get('sku_id')} ({a.get('src')} → {a.get('dst')})", ""]
+            elif c["name"] == "markdown_batch":
+                out += [f"- **markdown** {a.get('sku_id')} @ {a.get('store_id')} disc={a.get('discount')}", ""]
+            elif c["name"] == "submit_orders":
+                cy = r.get("cycle", {})
+                out += [f"- **submit_orders cycle={cy.get('t', '?')}** → profit {money(cy.get('profit', 0))}, "
+                        f"sold {cy.get('units_sold', 0)}, lost {cy.get('lost_sales', 0)}, "
+                        f"spoiled {cy.get('spoiled_units', 0)}", ""]
+            else:
+                out += [f"- free: {c['name']}({json.dumps(a)[:120] if a else ''})", ""]
+    out += ["---", "",
+            f"**Result:** profit {money(ep.get('profit', 0))}; reference {money(ep.get('reference_profit', 0))}; "
+            f"**Score {ep.get('score', 0):.3f}.**"]
+    return "\n".join(out) + "\n"
+
+
 def render(ep: dict, run: Path, think_limit: int | None) -> str:
     env = ep.get("env", "one-deal")
     if env == "season":
         return render_season(ep, run, think_limit)
+    if env == "demand":
+        return render_demand(ep, run, think_limit)
+    if env == "warehouse":
+        return render_warehouse(ep, run, think_limit)
     shelf = env == "shelf"
     pub = ep["scenario"]["public"]
     out = [f"# Seed {ep['seed']}: {ep['model']}"

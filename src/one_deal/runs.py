@@ -372,6 +372,17 @@ def report(run_dir: Path, pass_at: float = 0.8, with_baselines: bool = True, *,
     if envs == ["shelf"]:
         return shelf_report(run_dir, recs, with_baselines, price_in_miss=price_in_miss,
                             price_in_hit=price_in_hit, price_out=price_out)
+    if envs in (["demand"], ["warehouse"]):
+        latest = latest_by_seed(recs)
+        allr = [latest[k] for k in sorted(latest)]
+        ok = [r for r in allr if r.get("status") != "error"]
+        sc = [r["score"] for r in ok]
+        L = [f"run: {run_dir}   env: {envs[0]}   episodes: {len(allr)} ({len(ok)} scored)"]
+        if sc:
+            L.append(f"score: mean {statistics.fmean(sc):+.4f}   median {statistics.median(sc):+.4f}   min {min(sc):+.4f}   max {max(sc):+.4f}")
+        L += token_lines(recs, price_in_miss, price_in_hit, price_out,
+                         n_errored=len(allr) - len(ok), n_superseded=len(recs) - len(latest))
+        return "\n".join(L)
     is_styles = envs == ["styles"]
     latest = latest_by_seed(recs)
     dup = len(recs) - len(latest)

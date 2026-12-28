@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 one-deal = "one_deal.cli:main"
+qcom-bench = "one_deal.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

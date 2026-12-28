@@ -255,6 +255,30 @@ def main(argv=None):
     sss.add_argument("--seed", type=int, default=0)
     sss.add_argument("--player", default="simple_haggler", help="scripted season player for the trace")
     sss.add_argument("--agent", action="store_true", help="print the tool-agent brief and kickoff instead")
+    db = sub.add_parser("demand-baselines", help="scripted players + symbolic world model on demand")
+    db.add_argument("--n", type=int, default=100)
+    db.add_argument("--seed", type=int, default=10000)
+    ds = sub.add_parser("demand-show", help="demand scenario public/hidden summary or agent brief")
+    ds.add_argument("--seed", type=int, default=0)
+    ds.add_argument("--agent", action="store_true")
+    wb = sub.add_parser("warehouse-baselines", help="scripted players + symbolic world model on warehouse")
+    wb.add_argument("--n", type=int, default=100)
+    wb.add_argument("--seed", type=int, default=10000)
+    ws = sub.add_parser("warehouse-show", help="warehouse scenario public/hidden summary or agent brief")
+    ws.add_argument("--seed", type=int, default=0)
+    ws.add_argument("--agent", action="store_true")
+    ce = sub.add_parser("continual-eval", help="run continual learning benchmark (stationary or drifting)")
+    ce.add_argument("--env", choices=("warehouse", "demand", "season"), default="warehouse")
+    ce.add_argument("--mode", choices=("stationary", "drifting"), default="drifting")
+    ce.add_argument("--n", type=int, default=20)
+    ce.add_argument("--seed", type=int, default=20000)
+    ce.add_argument("--shadow", type=int, default=0)
+    ce.add_argument("--workers", type=int, default=4)
+    se = sub.add_parser("suite-eval", help="run full QCom-Bench v2 suite evaluation")
+    se.add_argument("--out", default=None, help="optional JSON output path")
+    se.add_argument("--n-scale", type=float, default=1.0, help="scale seed counts (e.g. 0.2 for quick check)")
+    se.add_argument("--seed", type=int, default=10000)
+    se.add_argument("--workers", type=int, default=4)
     rp = sub.add_parser("report", help="summarise a run folder")
     rp.add_argument("run_dir")
     rp.add_argument("--env", choices=ENVS, default=None,
@@ -301,6 +325,63 @@ def main(argv=None):
                   file=sys.stderr)
             return 2
         show_season(a.seed, a.player)
+    elif a.cmd == "demand-baselines":
+        from .demand.baselines import DEMAND_BASELINES
+        from .demand.env import DemandEpisode
+        from .demand.scenario import generate as dgen
+        from .world_model.agents import world_model_demand
+        scs = [dgen(a.seed + i) for i in range(a.n)]
+        print(f"demand seeds {a.seed}..{a.seed + a.n - 1} (n={a.n})")
+        for name, fn in list(DEMAND_BASELINES.items()) + [("symbolic_world_model", world_model_demand)]:
+            vals = [fn(DemandEpisode(sc)).result()["score"] for sc in scs]
+            print(f"  {name:28s} mean={statistics.fmean(vals):+.4f}  med={statistics.median(vals):+.4f}")
+    elif a.cmd == "demand-show":
+        from .demand.tools import DemandToolEpisode, kickoff as dkick
+        ep = DemandToolEpisode(a.seed)
+        if a.agent:
+            print(ep.agent_brief())
+            print("KICKOFF\n" + dkick(ep))
+        else:
+            print(json.dumps(ep.public(), indent=2)[:2500])
+    elif a.cmd == "warehouse-baselines":
+        from .warehouse.baselines import WAREHOUSE_BASELINES
+        from .warehouse.env import WarehouseEpisode
+        from .warehouse.scenario import generate as wgen
+        from .world_model.agents import world_model_warehouse
+        scs = [wgen(a.seed + i) for i in range(a.n)]
+        print(f"warehouse seeds {a.seed}..{a.seed + a.n - 1} (n={a.n})")
+        for name, fn in list(WAREHOUSE_BASELINES.items()) + [("symbolic_world_model", world_model_warehouse)]:
+            vals = [fn(WarehouseEpisode(sc)).result()["score"] for sc in scs]
+            print(f"  {name:28s} mean={statistics.fmean(vals):+.4f}  med={statistics.median(vals):+.4f}")
+    elif a.cmd == "warehouse-show":
+        from .warehouse.tools import WarehouseToolEpisode, kickoff as wkick
+        ep = WarehouseToolEpisode(a.seed)
+        if a.agent:
+            print(ep.agent_brief())
+            print("KICKOFF\n" + wkick(ep))
+        else:
+            print(json.dumps(ep.public(), indent=2)[:2500])
+    elif a.cmd == "continual-eval":
+        from .continual.harness import run_continual_benchmark
+        res = run_continual_benchmark(a.env, list(range(a.seed, a.seed + a.n)), mode=a.mode,
+                                      shadow_episodes=a.shadow, workers=a.workers)
+        print(json.dumps(res, indent=2))
+    elif a.cmd == "suite-eval":
+        from .suite import run_suite_eval
+        k = max(0.05, float(a.n_scale))
+        res = run_suite_eval(
+            n_one_deal=max(10, int(round(200 * k))),
+            n_styles=max(10, int(round(200 * k))),
+            n_shelf=max(10, int(round(200 * k))),
+            n_season=max(5, int(round(100 * k))),
+            n_demand=max(10, int(round(150 * k))),
+            n_warehouse=max(10, int(round(150 * k))),
+            n_continual=max(4, int(round(40 * k))),
+            seed_start=a.seed,
+            workers=a.workers,
+            out_path=a.out,
+        )
+        print(json.dumps(res["composite"], indent=2))
     elif a.cmd == "run":
         return cmd_run(a)
     elif a.cmd == "report":

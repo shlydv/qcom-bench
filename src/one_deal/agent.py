@@ -26,16 +26,22 @@ ENV_MODEL = "ONE_DEAL_MODEL"
 
 # environments the runner can play; the shelf modules are imported lazily, so a copy of the
 # top-level package alone (e.g. the Kaggle payload) still runs one-deal
-ENVS = ("one-deal", "shelf", "styles", "season")
+ENVS = ("one-deal", "shelf", "styles", "season", "demand", "warehouse")
 DEFAULT_ENV = "one-deal"
-DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}  # the styles environment uses one-deal's
+DEFAULT_MAX_TOOL_CALLS = {"one-deal": 40, "shelf": 200}  # styles uses one-deal's
 SEASON_MAX_TOOL_CALLS = 300  # scripted squeezer / relationship / early_bettor need <= 49 calls through the tools
+DEMAND_MAX_TOOL_CALLS = 150
+WAREHOUSE_MAX_TOOL_CALLS = 200
 
 
 def default_max_tool_calls(env: str) -> int:
     """The tool-call cap of an environment (one-deal's for any not listed)."""
     if env == "season":
         return SEASON_MAX_TOOL_CALLS
+    if env == "demand":
+        return DEMAND_MAX_TOOL_CALLS
+    if env == "warehouse":
+        return WAREHOUSE_MAX_TOOL_CALLS
     return DEFAULT_MAX_TOOL_CALLS.get(env, DEFAULT_MAX_TOOL_CALLS[DEFAULT_ENV])
 
 
@@ -601,6 +607,24 @@ class _Adapter:
             self.call_tool, self.record_tool_error = sst.call_tool, sst.record_tool_error
             self.nudge = SEASON_NUDGE
             self.dumps = lambda r: json.dumps(r, separators=(",", ":"))
+        elif env == "demand":
+            from .demand import tools as dt
+            self.ep = dt.DemandToolEpisode(seed)
+            self.kickoff = dt.kickoff(self.ep)
+            self.tool_specs = dt.TOOL_SPECS
+            self.call_tool = dt.call_tool
+            self.record_tool_error = lambda ep, _n, _a: setattr(ep, "tool_errors", ep.tool_errors + 1)
+            self.nudge = "Plain text has no effect. Act by calling a tool (get_market, submit_period, etc.)."
+            self.dumps = lambda r: json.dumps(r, separators=(",", ":"))
+        elif env == "warehouse":
+            from .warehouse import tools as wt
+            self.ep = wt.WarehouseToolEpisode(seed)
+            self.kickoff = wt.kickoff(self.ep)
+            self.tool_specs = wt.TOOL_SPECS
+            self.call_tool = wt.call_tool
+            self.record_tool_error = lambda ep, _n, _a: setattr(ep, "tool_errors", ep.tool_errors + 1)
+            self.nudge = "Plain text has no effect. Act by calling a tool (get_network, submit_orders, etc.)."
+            self.dumps = lambda r: json.dumps(r, separators=(",", ":"))
         elif env == "shelf":
             from .shelf import tools as st
             from .shelf.env import NUDGE as SHELF_NUDGE, ShelfEpisode, kickoff as shelf_kickoff
@@ -731,9 +755,53 @@ def run_episode(client: ChatClient, seed: int, *, model: Optional[str] = None,
         return _shelf_record(ep, loop)
     if env == "season":
         return _season_record(ep, loop)
+    if env == "demand":
+        return _generic_pillar_record(ep, loop, "demand")
+    if env == "warehouse":
+        return _generic_pillar_record(ep, loop, "warehouse")
     rec = _one_deal_record(ep, loop)
     if env == "styles":
         rec["env"] = "styles"
+    return rec
+
+
+def _generic_pillar_record(ep, L: dict, env_name: str) -> dict:
+    if env_name == "demand":
+        from .demand.tools import complete_abandoned
+    else:
+        from .warehouse.tools import complete_abandoned
+    status = L["status"]
+    if status == "abandoned":
+        complete_abandoned(ep)
+    res = ep.result()
+    sc = None if status == "error" else res["score"]
+    outcome = "error" if status == "error" else ("abandoned" if status == "abandoned" else "done")
+    rec = {
+        "seed": L["seed"],
+        "env": env_name,
+        "model": L["model"],
+        "status": status,
+        "score": sc,
+        "outcome": outcome,
+        "abandoned": status == "abandoned",
+        "abandon_reason": L["reason"],
+        "error": L["error"],
+    }
+    rec.update({k: v for k, v in res.items() if k != "score" and k != "seed"})
+    rec.update({
+        "tool_calls": dict(ep.tool_calls),
+        "tool_calls_total": L["n_calls"],
+        "tool_errors": ep.tool_errors,
+        "text_only_turns": L["text_only"],
+        "model_turns": L["turns"],
+        "api_retries": L["retries"],
+        "usage": L["usage"],
+        "usage_calls": L["usage_calls"],
+        "usage_totals": L["usage_totals"],
+        "latency_s": L["latency_s"],
+        "scenario": {"public": ep.s.public(), "hidden": ep.s.hidden()},
+        "messages": L["messages"],
+    })
     return rec
 
 
