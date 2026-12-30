@@ -7,7 +7,7 @@ the status is no longer RUNNING/QUEUED or any marker is in the log. Stops by its
 """
 import os, signal, subprocess, sys, time
 
-K = os.path.expanduser("~/claude-work/career/repo-ideas/stateful-decisions/.venv/bin/kaggle")
+K = os.environ.get("KAGGLE_BIN", "kaggle")
 kernel, log_path, max_min, markers = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4:]
 end = time.time() + 60 * max_min
 
