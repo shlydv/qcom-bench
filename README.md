@@ -1,3 +1,14 @@
+## QCom-Bench Overview
+
+**QCom-Bench** is a Python stdlib-only suite of deterministic quick-commerce environments with hidden state and exact computed scoring (no LLM judge), spanning empirical LLM supplier-negotiation evaluations (v0/v1) through a 4-pillar continual world-model benchmark (v2).
+
+- **Landing Page:** [`docs/index.html`](docs/index.html) — unified summary with verified tables, charts, and clear separation of empirical vs. scripted results.
+- **Empirical LLM & Walk-Away Study (v0/v1 — real LLM & SFT runs):** [`docs/walk-away/walk-away.html`](docs/walk-away/walk-away.html) (`docs/qcom-bench-v0.json`, `docs/walk-away/numbers.json`) — frontier models up to **+0.539** (Claude Opus 5.5, $22.37/100); Qwen3-1.7B LoRA SFT guided by score breakdown jumps **−0.442 → +0.430** on 100 unseen plain scenarios (losing deals on no-deal cases: **74% → 28%**, level with Claude Haiku 5.5 at **+0.392**).
+- **4-Pillar Suite & World-Model (v2 — deterministic scripted baselines):** [`docs/qcom-bench-v2/index.html`](docs/qcom-bench-v2/index.html) (`docs/qcom-bench-v2/benchmark_data.json`) — covers `styles`, `season`, `demand`, and `warehouse` with continual drift tests (`12.66×–29.15×` memory compression); symbolic world-model composite **+0.6185 vs +0.5294** best public heuristic (`Δ +0.0890`). Not yet LLM-evaluated.
+- **Verifiers v1 Package:** [`hub/qcom_bench/`](hub/qcom_bench/README.md) — unified 6-variant package (`one-deal`, `styles`, `shelf`, `season`, `demand`, `warehouse`), all **6/6** passing `vf-validate` (`valid_rate = 1.0`). `hub/supplier_negotiation/` is kept untouched for compatibility.
+
+---
+
 # one-deal
 
 A one-negotiation environment for testing language models. The model plays a category

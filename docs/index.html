@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QCom-Bench — Quick-Commerce Agent &amp; Continual World-Model Benchmark</title>
+<meta name="description" content="QCom-Bench evaluates LLM agents and continual symbolic world-models across quick-commerce supplier negotiation, assortment renewals, dynamic pricing, and dark-store warehouse operations.">
+<style>
+  :root {
+    --bg: #faf9f6;
+    --surface: #ffffff;
+    --surface-2: #f4f3ef;
+    --ink: #18181b;
+    --muted: #52525b;
+    --faint: #71717a;
+    --border: #e4e4e7;
+    --border-strong: #d4d4d8;
+    --wm: #0f766e;
+    --wm-soft: #ccfbf1;
+    --wm-tint: #f0fdfa;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --warn-border: #fde68a;
+    --pass: #15803d;
+    --pass-bg: #dcfce7;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.58;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--wm); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 32px 28px 0;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--wm);
+    font-weight: 600;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: clamp(28px, 4vw, 38px);
+    font-weight: 600;
+    line-height: 1.15;
+    margin: 8px 0 12px;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 15.5px;
+    max-width: 820px;
+    margin: 0 0 18px;
+  }
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .btn:hover { background: var(--surface-2); text-decoration: none; }
+  .btn.primary {
+    background: var(--wm);
+    border-color: var(--wm);
+    color: #ffffff;
+  }
+  .btn.primary:hover { background: #0d665f; }
+  nav.sections {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--border);
+  }
+  nav.sections a {
+    padding: 11px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+  }
+  nav.sections a:hover { color: var(--ink); border-bottom-color: var(--border-strong); text-decoration: none; }
+  main { padding: 28px 28px 64px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 14px;
+    margin-bottom: 28px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .kpi .label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--faint);
+  }
+  .kpi .value {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 600;
+    margin: 4px 0 3px;
+    color: var(--ink);
+  }
+  .kpi .value.wm { color: var(--wm); }
+  .kpi .sub { font-size: 12px; color: var(--muted); }
+  .kpi .kind {
+    display: inline-block;
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .kpi .kind.real { background: var(--pass-bg); color: var(--pass); }
+  .kpi .kind.scripted { background: var(--warn-bg); color: var(--warn); }
+  section { margin-bottom: 34px; scroll-margin-top: 20px; }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .section-head h2 {
+    font-family: var(--serif);
+    font-size: 24px;
+    font-weight: 600;
+    margin: 0;
+    letter-spacing: -0.015em;
+  }
+  .pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    border-radius: 999px;
+  }
+  .pill.real { background: var(--pass-bg); color: var(--pass); }
+  .pill.scripted { background: var(--warn-bg); color: var(--warn); }
+  .pill.pkg { background: var(--wm-soft); color: var(--wm); }
+  .callout {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--wm);
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 16px;
+  }
+  .callout.warn {
+    background: #fffbeb;
+    border-color: var(--warn-border);
+    border-left-color: var(--warn);
+    color: #78350f;
+  }
+  .callout strong { color: inherit; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+    margin-bottom: 16px;
+  }
+  .card h3 {
+    font-family: var(--serif);
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+  .card p.desc { font-size: 13px; color: var(--muted); margin: 0 0 14px; }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .pillar-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .pillar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .pillar .tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--wm);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .pillar h4 {
+    font-family: var(--serif);
+    font-size: 16px;
+    margin: 0 0 6px;
+  }
+  .pillar p {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin: 0;
+  }
+  figure { margin: 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #ffffff;
+  }
+  figcaption {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+    line-height: 1.45;
+  }
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--faint);
+    background: var(--surface-2);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  td.num, th.num {
+    text-align: right;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  tr.row-wm td { background: var(--wm-tint); font-weight: 600; }
+  .badge-pass {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--pass-bg);
+    color: var(--pass);
+  }
+  pre {
+    background: #18181b;
+    color: #f4f4f5;
+    padding: 14px 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    margin: 10px 0 0;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-2);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .link-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 12.5px;
+    margin-top: 10px;
+  }
+  .mono { font-family: var(--mono); }
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 22px 28px 40px;
+    font-size: 12.5px;
+    color: var(--faint);
+  }
+  footer .wrap {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  @media (max-width: 640px) {
+    header, main, footer { padding-left: 16px; padding-right: 16px; }
+    .two-col { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="eyebrow">QCom-Bench &middot; Quick-Commerce Agent Benchmark</div>
+    <h1>Deterministic Quick-Commerce Environments for Tool-Calling &amp; Continual Agents</h1>
+    <p class="subtitle">
+      A Python stdlib-only suite of hidden-state operational environments with exact computed scoring:
+      empirical frontier LLM evaluations and Qwen3-1.7B walk-away post-training on supplier negotiation (v0/v1),
+      plus a 4-pillar continual world-model benchmark and 6-variant <code>verifiers</code> v1 package (v2).
+    </p>
+    <div class="hero-actions">
+      <a class="btn primary" href="walk-away/walk-away.html">Walk-Away Study (Real LLM / SFT)</a>
+      <a class="btn" href="qcom-bench-v2/index.html">v2 Interactive Report (Scripted Baselines)</a>
+      <a class="btn" href="../hub/qcom_bench/README.md">hub/qcom_bench (6-Variant Suite)</a>
+      <a class="btn" href="../README.md">Repository README</a>
+    </div>
+    <nav class="sections">
+      <a href="#empirical">v0/v1 Empirical LLM &amp; SFT Results</a>
+      <a href="#v2">v2 4-Pillar Suite &amp; World Model</a>
+      <a href="#continual">Continual Learning</a>
+      <a href="#hub">Verifiers Package &amp; Quickstart</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="label">Best Frontier v0 Score</div>
+      <div class="value">+0.539</div>
+      <div class="sub">Claude Opus 5.5 at $22.37/100 (n=30)</div>
+      <span class="kind real">Real LLM run</span>
+    </div>
+    <div class="kpi">
+      <div class="label">Qwen3-1.7B Post-Training</div>
+      <div class="value wm">&minus;0.442 &rarr; +0.430</div>
+      <div class="sub">100 unseen plain scenarios; Haiku 5.5: +0.392</div>
+      <span class="kind real">Real SFT run</span>
+    </div>
+    <div class="kpi">
+      <div class="label">Losing Deals (No-Deal Cases)</div>
+      <div class="value">74% &rarr; 28%</div>
+      <div class="sub">40/54 down to 15/54 (teacher: 10/218 = 5%)</div>
+      <span class="kind real">Real SFT run</span>
+    </div>
+    <div class="kpi">
+      <div class="label">v2 4-Pillar Composite</div>
+      <div class="value wm">+0.619 vs +0.529</div>
+      <div class="sub">Symbolic WM vs best heuristic (&Delta; +0.089)</div>
+      <span class="kind scripted">Scripted baseline</span>
+    </div>
+    <div class="kpi">
+      <div class="label">Verifiers v1 Package</div>
+      <div class="value">6 / 6 Variants</div>
+      <div class="sub">All passed <code>vf-validate</code> (<code>valid_rate = 1.0</code>)</div>
+      <span class="kind">hub/qcom_bench</span>
+    </div>
+  </div>
+
+  <!-- SECTION 1: EMPIRICAL V0/V1 -->
+  <section id="empirical">
+    <div class="section-head">
+      <h2>1. Empirical Frontier LLM &amp; Walk-Away Post-Training (v0 / v1)</h2>
+      <span class="pill real">Real LLM &amp; Fine-Tuning Runs</span>
+    </div>
+    <div class="callout">
+      <strong>What is empirical here:</strong> Every number and chart in Section 1 comes from actual LLM API / GPU rollouts
+      and Qwen3-1.7B LoRA fine-tuning runs recorded in <code>docs/qcom-bench-v0.json</code> and
+      <code>docs/walk-away/numbers.json</code>. The walk-away post-training study is supervised imitation (SFT) of
+      Inkling 2 Mini games guided by the environment's score breakdown &mdash; <em>not</em> RL reward training yet.
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>Frontier Cost vs. Negotiation Score (v0)</h3>
+        <figure>
+          <a href="qcom-bench-v0.png"><img src="qcom-bench-v0.png" alt="Scatter plot of QCom-Bench v0 score versus cost per 100 cases on a log scale for 8 models across Claude, Thinking Machines, DeepSeek, and Qwen families."></a>
+          <figcaption>
+            Source: <a href="qcom-bench-v0.json"><code>qcom-bench-v0.json</code></a>. Mean score on deal-possible scenarios (1.0 = best deal the brand would accept) vs. cost per 100 cases (USD, log scale).
+          </figcaption>
+        </figure>
+      </div>
+      <div class="card">
+        <h3>Qwen3-1.7B Before &amp; After Walk-Away SFT</h3>
+        <figure>
+          <a href="qcom-bench-finetune.png"><img src="qcom-bench-finetune.png" alt="QCom-Bench score versus cost chart highlighting Qwen3-1.7B jumping from -0.02 untrained to +0.40 after walk-away fine-tuning."></a>
+          <figcaption>
+            Source: <a href="qcom-bench-v0.json"><code>qcom-bench-v0.json</code></a> (grey points &amp; base Qwen3-1.7B: &minus;0.017, n=99) and <a href="walk-away/numbers.json"><code>walk-away/numbers.json</code></a> (<code>one_deal.nodeal.deal</code>: +0.398 on n=78 deal cases among seeds 0&ndash;99; plotted at the untrained model's $0.47/100 estimate).
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>v0 Model Comparison (Deal-Possible Scenarios)</h3>
+        <p class="desc">All 8 evaluated models from <code>docs/qcom-bench-v0.json</code>, sorted by score.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Model</th><th>Family</th><th class="num">Score</th><th class="num">Cost / 100</th><th class="num">Cases</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Claude Opus 5.5</td><td>Claude</td><td class="num">+0.539</td><td class="num">$22.37</td><td class="num">30</td></tr>
+              <tr><td>Inkling 2 Mini</td><td>Thinking Machines</td><td class="num">+0.474</td><td class="num">$0.46</td><td class="num">30</td></tr>
+              <tr><td>DeepSeek V4.1 Flash</td><td>DeepSeek</td><td class="num">+0.405</td><td class="num">$1.42</td><td class="num">100</td></tr>
+              <tr><td>Claude Sonnet 5.5</td><td>Claude</td><td class="num">+0.307</td><td class="num">$6.39</td><td class="num">30</td></tr>
+              <tr><td>Qwen3.8-27B*</td><td>Qwen</td><td class="num">+0.287</td><td class="num">$3.78</td><td class="num">18</td></tr>
+              <tr><td>Claude Haiku 5.5</td><td>Claude</td><td class="num">+0.221</td><td class="num">$0.34</td><td class="num">100</td></tr>
+              <tr><td>Qwen3-4B</td><td>Qwen</td><td class="num">+0.030</td><td class="num">$1.77</td><td class="num">42</td></tr>
+              <tr><td>Qwen3-1.7B</td><td>Qwen</td><td class="num">&minus;0.017</td><td class="num">$0.47</td><td class="num">99</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="desc" style="margin:10px 0 0;font-size:12px;">
+          *Qwen3.8-27B stopped at 18 of 30 cases. Claude costs are subscription list-price estimates; Qwen3-1.7B/4B costs use assumed T4 pricing ($0.59/hr, actually run on free Kaggle GPUs); DeepSeek &amp; Inkling costs are measured API usage.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>Walk-Away Post-Training Breakdown (v1)</h3>
+        <p class="desc">Qwen3-1.7B LoRA runs from <code>docs/walk-away/numbers.json</code> (single training seed; &plusmn;1 SE over scenarios).</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Eval Set / Model</th><th class="num">n</th><th class="num">Mean &plusmn; SE</th><th class="num">Deal</th><th class="num">No-Deal</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>one-deal</code> &middot; base (no-think)</td><td class="num">100</td><td class="num">&minus;0.442 &plusmn; 0.047</td><td class="num">&minus;0.284</td><td class="num">&minus;1.000</td></tr>
+              <tr><td><code>one-deal</code> &middot; base (think)</td><td class="num">99</td><td class="num">&minus;0.004 &plusmn; 0.051</td><td class="num">+0.009</td><td class="num">&minus;0.046</td></tr>
+              <tr><td><code>one-deal</code> &middot; SFT v1 (453 games)</td><td class="num">100</td><td class="num">+0.222 &plusmn; 0.057</td><td class="num">+0.372</td><td class="num">&minus;0.309</td></tr>
+              <tr class="row-wm"><td><code>one-deal</code> &middot; SFT + 101 walk-away</td><td class="num">100</td><td class="num">+0.430 &plusmn; 0.039</td><td class="num">+0.398</td><td class="num">+0.546</td></tr>
+              <tr><td><code>one-deal</code> &middot; Claude Haiku 5.5</td><td class="num">100</td><td class="num">+0.392 &plusmn; 0.036</td><td class="num">+0.221</td><td class="num">+1.000</td></tr>
+              <tr><td><code>styles</code> &middot; SFT v1</td><td class="num">300</td><td class="num">+0.228 &plusmn; 0.033</td><td class="num">+0.393</td><td class="num">&minus;0.527</td></tr>
+              <tr><td><code>styles</code> &middot; SFT + reasoning</td><td class="num">300</td><td class="num">+0.331 &plusmn; 0.027</td><td class="num">+0.400</td><td class="num">+0.019</td></tr>
+              <tr class="row-wm"><td><code>styles</code> &middot; SFT + 101 walk-away</td><td class="num">300</td><td class="num">+0.412 &plusmn; 0.026</td><td class="num">+0.434</td><td class="num">+0.308</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="desc" style="margin:10px 0 0;font-size:12px;">
+          Paired gaps: <code>one-deal</code> nodeal &minus; s0 = <strong>+0.208 &plusmn; 0.059</strong>; nodeal &minus; Haiku = +0.038 &plusmn; 0.046.
+          Held-out brand style (n=56): <strong>+0.201 &rarr; +0.462</strong> (+0.262 &plusmn; 0.077).
+          No-deal endings (n=54): losing deals signed fell from 40 (74%) to 15 (28%); teacher signed 10/218 (5%).
+        </p>
+        <div class="link-row">
+          <a href="walk-away/walk-away.html"><strong>Read the full walk-away write-up &rarr;</strong></a>
+          <a href="walk-away/numbers.json"><code>walk-away/numbers.json</code></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: V2 4-PILLAR SUITE -->
+  <section id="v2">
+    <div class="section-head">
+      <h2>2. QCom-Bench v2: 4-Pillar Suite &amp; Symbolic World-Model</h2>
+      <span class="pill scripted">Deterministic Scripted Baselines</span>
+    </div>
+    <div class="callout warn">
+      <strong>Scope &amp; honesty note:</strong> All v2 scores in Sections 2 and 3 are produced by
+      <strong>deterministic scripted heuristics, a public-observation symbolic world-model, and privileged reference planners</strong>
+      evaluated on held-out seeds <code>10000+</code> (<code>docs/qcom-bench-v2/benchmark_data.json</code>).
+      They verify environment mechanics, anti-gaming guarantees, and memory-compression dynamics &mdash; they are
+      <strong>not</strong> frontier LLM evaluation scores yet.
+    </div>
+
+    <div class="pillar-grid">
+      <div class="pillar">
+        <div class="tag">Pillar 1 &middot; styles</div>
+        <h4>Hidden-Style Negotiation</h4>
+        <p>6-message term-sheet negotiation against 5 hidden brand styles (<code>schedule</code>, <code>reciprocator</code>, <code>deadline</code>, <code>anchored</code>, <code>impatient</code>).</p>
+      </div>
+      <div class="pillar">
+        <div class="tag">Pillar 2 &middot; season</div>
+        <h4>Assortment &amp; Renewals</h4>
+        <p>6-period multi-brand assortment, renewals, brand goodwill, MNL cannibalization, holding costs, and order sizing.</p>
+      </div>
+      <div class="pillar">
+        <div class="tag">Pillar 3 &middot; demand</div>
+        <h4>Demand &amp; Dynamic Pricing</h4>
+        <p>6-period 4-way telemetry (<code>fulfilled</code>, <code>oos</code>, <code>price_bounce</code>, <code>assortment_gap</code>), promo fatigue, cohort retention, and viral-blip vs. rising-hit onboarding.</p>
+      </div>
+      <div class="pillar">
+        <div class="tag">Pillar 4 &middot; warehouse</div>
+        <h4>Dark-Store Warehouse &amp; FEFO</h4>
+        <p>8-cycle dual-zone (ambient/cold) cubic capacity, congestion, perishable FEFO aging/spoilage, transfers, markdowns, and SLA spillover.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Held-Out 4-Pillar Benchmark (Seeds <code>10000+</code>, Scripted &amp; World-Model Baselines)</h3>
+      <p class="desc">
+        Reference planners (privileged hidden info) define score <code>1.000</code>; naive/do-nothing anchors define <code>0.000</code>.
+        Ablations strip belief updates (<code>wm_no_updates</code>) or rollout lookahead (<code>wm_no_rollouts</code>).
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Pillar</th>
+              <th class="num">n</th>
+              <th>Best Public Heuristic</th>
+              <th class="num">Heuristic &plusmn; SE</th>
+              <th class="num">WM (no upd)</th>
+              <th class="num">WM (no roll)</th>
+              <th class="num">Symbolic WM &plusmn; SE</th>
+              <th class="num">&Delta; vs Heur</th>
+              <th>Anti-Gaming</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>styles</code></td>
+              <td class="num">200</td>
+              <td><code>style_reader</code></td>
+              <td class="num">+0.7001 &plusmn; 0.0205</td>
+              <td class="num">+0.5965</td>
+              <td class="num">+0.6451</td>
+              <td class="num"><strong>+0.7190 &plusmn; 0.0197</strong></td>
+              <td class="num">+0.0189</td>
+              <td class="mono" style="color:var(--faint)">&mdash;</td>
+            </tr>
+            <tr>
+              <td><code>season</code></td>
+              <td class="num">100</td>
+              <td><code>squeezer</code></td>
+              <td class="num">+0.4958 &plusmn; 0.0129</td>
+              <td class="num">+0.5431</td>
+              <td class="num">+0.4748</td>
+              <td class="num"><strong>+0.6136 &plusmn; 0.0123</strong></td>
+              <td class="num">+0.1178</td>
+              <td><span class="badge-pass">PASS</span></td>
+            </tr>
+            <tr>
+              <td><code>demand</code></td>
+              <td class="num">150</td>
+              <td><code>cohort_builder</code></td>
+              <td class="num">+0.3714 &plusmn; 0.0084</td>
+              <td class="num">+0.3785</td>
+              <td class="num">+0.3479</td>
+              <td class="num"><strong>+0.5020 &plusmn; 0.0154</strong></td>
+              <td class="num">+0.1306</td>
+              <td><span class="badge-pass">PASS</span></td>
+            </tr>
+            <tr>
+              <td><code>warehouse</code></td>
+              <td class="num">150</td>
+              <td><code>sla_guardian</code></td>
+              <td class="num">+0.5505 &plusmn; 0.0147</td>
+              <td class="num">+0.5074</td>
+              <td class="num">+0.6371</td>
+              <td class="num"><strong>+0.6393 &plusmn; 0.0178</strong></td>
+              <td class="num">+0.0888</td>
+              <td><span class="badge-pass">PASS</span></td>
+            </tr>
+            <tr class="row-wm">
+              <td>Composite (equal weight)</td>
+              <td class="num">&mdash;</td>
+              <td>&mdash;</td>
+              <td class="num">+0.5294</td>
+              <td class="num">&mdash;</td>
+              <td class="num">&mdash;</td>
+              <td class="num">+0.6185</td>
+              <td class="num">+0.0890</td>
+              <td><span class="badge-pass">3 / 3 PASS</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="link-row">
+        <a href="qcom-bench-v2/index.html"><strong>Open the interactive v2 report (tabs, SVG charts, traces) &rarr;</strong></a>
+        <a href="qcom-bench-v2/benchmark_data.json"><code>qcom-bench-v2/benchmark_data.json</code></a>
+      </div>
+    </div>
+
+    <div class="card" id="continual">
+      <h3>Continual Learning &amp; Memory Compression (5 Episodes, Ep 3 Regime Shock)</h3>
+      <p class="desc">
+        Compares <code>stateless</code>, <code>expansive_memory</code> (raw JSON logs), and <code>symbolic_world_model</code>
+        (typed <code>BeliefStore</code>, bounded <code>SurpriseLedger</code>, Bayesian changepoint forgetting) across
+        stationary and drifting worlds.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Suite</th>
+              <th>Mode</th>
+              <th class="num">Worlds</th>
+              <th class="num">Compression</th>
+              <th class="num">Stateless Ep 4&ndash;5</th>
+              <th class="num">Expansive Ep 4&ndash;5</th>
+              <th class="num">Symbolic WM Ep 4&ndash;5</th>
+              <th class="num">WM Final Bytes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>warehouse_stationary</code></td>
+              <td>stationary</td>
+              <td class="num">40</td>
+              <td class="num">12.66&times;</td>
+              <td class="num">+0.6588</td>
+              <td class="num">+0.6534</td>
+              <td class="num"><strong>+0.6618</strong></td>
+              <td class="num">7,286 B</td>
+            </tr>
+            <tr>
+              <td><code>warehouse_drifting</code></td>
+              <td>drifting</td>
+              <td class="num">40</td>
+              <td class="num">12.66&times;</td>
+              <td class="num">+0.6550</td>
+              <td class="num">+0.5336</td>
+              <td class="num"><strong>+0.6502</strong></td>
+              <td class="num">7,286 B</td>
+            </tr>
+            <tr>
+              <td><code>warehouse_drifting_shadow</code></td>
+              <td>drifting (2 shadow)</td>
+              <td class="num">40</td>
+              <td class="num">12.66&times;</td>
+              <td class="num">+0.6550</td>
+              <td class="num">+0.5336</td>
+              <td class="num"><strong>+0.6502</strong></td>
+              <td class="num">7,286 B</td>
+            </tr>
+            <tr>
+              <td><code>demand_stationary</code></td>
+              <td>stationary</td>
+              <td class="num">40</td>
+              <td class="num">14.04&times;</td>
+              <td class="num">+0.4701</td>
+              <td class="num">+0.6201</td>
+              <td class="num"><strong>+0.6322</strong></td>
+              <td class="num">5,628 B</td>
+            </tr>
+            <tr>
+              <td><code>demand_drifting</code></td>
+              <td>drifting</td>
+              <td class="num">40</td>
+              <td class="num">14.04&times;</td>
+              <td class="num">+0.4427</td>
+              <td class="num">+0.5147</td>
+              <td class="num"><strong>+0.5348</strong></td>
+              <td class="num">5,627 B</td>
+            </tr>
+            <tr>
+              <td><code>season_drifting</code></td>
+              <td>drifting</td>
+              <td class="num">12</td>
+              <td class="num">29.15&times;</td>
+              <td class="num">+0.5959</td>
+              <td class="num">+0.5923</td>
+              <td class="num"><strong>+0.6083</strong></td>
+              <td class="num">3,586 B</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="desc" style="margin:10px 0 0;font-size:12px;">
+        In <code>warehouse_drifting</code>, raw-log <code>expansive_memory</code> grows to 92,210 B and drops to +0.5336 post-shock, while <code>symbolic_world_model</code> stays at 7,286 B (12.66&times; smaller) and recovers to +0.6502.
+      </p>
+    </div>
+  </section>
+
+  <!-- SECTION 3: HUB PACKAGE & QUICKSTART -->
+  <section id="hub">
+    <div class="section-head">
+      <h2>3. Verifiers v1 Package &amp; Quickstart</h2>
+      <span class="pill pkg">6 / 6 Validated &middot; Stdlib Core</span>
+    </div>
+    <div class="card">
+      <h3><code>hub/qcom_bench/</code> &mdash; Unified <code>verifiers</code> v1 Suite</h3>
+      <p class="desc">
+        Packages all 6 QCom-Bench variants (<code>one-deal</code>, <code>styles</code>, <code>shelf</code>,
+        <code>season</code>, <code>demand</code>, <code>warehouse</code>) for Prime Intellect / <code>verifiers</code> v1
+        training and evaluation. All 6 variants passed <code>vf-validate</code> with <code>valid_rate = 1.0</code>.
+        The earlier <code>hub/supplier_negotiation/</code> package remains intact for backwards compatibility.
+      </p>
+      <pre><code># 1. Core unit tests (stdlib-only core; pytest for tests)
+PYTHONPATH=src .venv/bin/python -m pytest -q
+
+# 2. Reproduce held-out v2 scripted / world-model benchmark
+PYTHONPATH=src .venv/bin/python -m one_deal.cli suite-eval \
+  --out docs/qcom-bench-v2/benchmark_data.json --seed 10000 --workers 4
+
+# 3. Validate a variant in the verifiers v1 hub package
+uv pip install -e hub/qcom_bench
+vf-validate qcom_bench --taskset.variant demand -n 5 --runtime.type subprocess -c 2</code></pre>
+      <div class="link-row">
+        <a href="../hub/qcom_bench/README.md"><code>hub/qcom_bench/README.md</code></a>
+        <a href="../hub/qcom_bench/pyproject.toml"><code>hub/qcom_bench/pyproject.toml</code></a>
+        <a href="../README.md"><code>README.md</code> (full rules &amp; baselines)</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div><strong>QCom-Bench</strong> &middot; Sahil Yadav &middot; Python 3.10+ stdlib-only core</div>
+    <div>Empirical runs: <a href="walk-away/walk-away.html">v0/v1 Walk-Away</a> &middot; Scripted baselines: <a href="qcom-bench-v2/index.html">v2 Interactive Report</a></div>
+  </div>
+</footer>
+
+</body>
+</html>
